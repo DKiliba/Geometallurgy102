@@ -1,0 +1,45 @@
+===========================================
+QUICK START - NO SERVER INFO NEEDED!
+===========================================
+
+If you just want to run the app locally:
+
+1. Double-click: START_APP.bat
+   - No configuration needed!
+   - Just starts the Flask app
+   - Opens browser automatically
+
+2. If you see connection errors:
+   - Double-click: FIX_CONNECTION_ERROR.bat
+   - This will fix common issues
+
+3. For full local deployment (with backups):
+   - Double-click: DEPLOY_LOCAL_ONLY.bat
+   - Backs up files and restarts app
+
+===========================================
+FOR SERVER DEPLOYMENT (Later)
+===========================================
+
+When you're ready to deploy to your server:
+
+1. Edit deploy_to_server.bat
+2. Add your server information:
+   - SERVER_HOST=your-server.com
+   - SERVER_USER=username
+   - SERVER_PASSWORD=password
+   - SERVER_PATH=/path/to/app
+
+3. Run: DEPLOY.bat (select option 4 or 5)
+
+===========================================
+CURRENT ISSUE: Connection Error
+===========================================
+
+If you see "ERR_CONNECTION_RESET":
+- The Flask app might not be running
+- Run: FIX_CONNECTION_ERROR.bat
+- Or run: START_APP.bat
+
+===========================================
+

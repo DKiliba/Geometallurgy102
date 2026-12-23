@@ -1,0 +1,1635 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard - DANALYTICA{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4">
+    {% if session.get('tool_running', False) %}
+        <!-- Tool Header -->
+        <div class="row mb-4">
+            <div class="col-12">
+                <div class="card da-banner-tool">
+                    <div class="card-body p-3">
+                        <div class="row align-items-center">
+                            <div class="col">
+                                <h4 class="fw-bold mb-0" style="color: white;">
+                                    <i class="fas fa-chart-line me-2"></i>
+                                    DANALYTICA Analytics Tool
+                                    <span class="badge bg-success ms-2" style="font-size: 0.7rem;">RUNNING</span>
+                                </h4>
+                            </div>
+                            <div class="col-auto">
+                                <div class="d-flex gap-2">
+                                    <span class="text-white-50 me-3">
+                                        <i class="fas fa-user me-1"></i>{{ current_user.username }}
+                                    </span>
+                                    <a href="{{ url_for('hide_tool') }}" class="btn btn-light btn-sm">
+                                        <i class="fas fa-arrow-left me-1"></i>Back to Dashboard
+                                    </a>
+                                    <a href="{{ url_for('stop_tool') }}" class="btn btn-danger btn-sm">
+                                        <i class="fas fa-stop me-1"></i>Stop Tool
+                                    </a>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Streamlit Tool iframe -->
+        <div class="row">
+            <div class="col-12">
+                <div class="alert alert-info py-2 mb-2">
+                    Analytics engine runs at
+                    <a href="{{ session.get('tool_url', 'http://localhost:8501') }}" target="_blank" rel="noopener">
+                        {{ session.get('tool_url', 'http://localhost:8501') }}
+                    </a>
+                    — open in a new tab if the panel below stays blank.
+                </div>
+                <div style="height: calc(100vh - 240px); border: none; border-radius: 15px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.1);">
+                    <iframe 
+                        id="danalytica-streamlit-frame"
+                        src="{{ session.get('tool_url', 'http://localhost:8501') }}"
+                        style="width: 100%; height: 100%; border: none;"
+                        title="DANALYTICA Analytics Tool"
+                        allow="fullscreen">
+                    </iframe>
+                </div>
+            </div>
+        </div>
+    {% else %}
+        <!-- Original Dashboard Content -->
+        <!-- Welcome Banner -->
+    <div class="row mb-4">
+        <div class="col-12">
+            <div class="card da-banner">
+                <div class="card-body p-4">
+                    <div class="row align-items-center">
+                        <div class="col-auto">
+                            <div class="feature-icon" style="width: 80px; height: 80px; font-size: 2rem; background: rgba(255,255,255,0.2); border-radius: 20px; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(10px);">
+                                <i class="fas fa-chart-line"></i>
+                            </div>
+                        </div>
+                        <div class="col">
+                            <h2 class="fw-bold mb-1" style="color: white;">Welcome back, {{ current_user.username }}</h2>
+                            <p class="mb-0" style="color: rgba(255,255,255,0.9);">
+                                {{ current_user.first_name or current_user.username }}, your DANALYTICA dashboard is ready. 
+                                Last login: {{ current_user.last_login.strftime('%b %d, %Y at %I:%M %p') if current_user.last_login else 'First login' }}
+                            </p>
+                        </div>
+                        <div class="col-auto">
+                            <span class="badge" style="background: rgba(255,255,255,0.2); color: white; padding: 0.75rem 1.5rem; border-radius: 25px; backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.3);">
+                                <i class="fas fa-crown me-1"></i>{{ current_user.subscription_tier|title }} Subscription
+                            </span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Quick Stats -->
+    <div class="row mb-4">
+        <div class="col-md-3 mb-3">
+            <div class="metric-card blue">
+                <div class="metric-icon">
+                    <i class="fas fa-chart-line"></i>
+                </div>
+                <div class="metric-value">15+</div>
+                <div class="metric-label">Analysis Tools</div>
+            </div>
+        </div>
+        <div class="col-md-3 mb-3">
+            <div class="metric-card purple">
+                <div class="metric-icon">
+                    <i class="fas fa-robot"></i>
+                </div>
+                <div class="metric-value">5+</div>
+                <div class="metric-label">ML Models</div>
+            </div>
+        </div>
+        <div class="col-md-3 mb-3">
+            <div class="metric-card green">
+                <div class="metric-icon">
+                    <i class="fas fa-chart-pie"></i>
+                </div>
+                <div class="metric-value">20+</div>
+                <div class="metric-label">Chart Types</div>
+            </div>
+        </div>
+        <div class="col-md-3 mb-3">
+            <div class="metric-card" style="border-top: 3px solid var(--warning-color);">
+                <div class="metric-icon">
+                    <i class="fas fa-lightbulb"></i>
+                </div>
+                <div class="metric-value">100%</div>
+                <div class="metric-label">Data Insights</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Subscription Status -->
+    <div class="row mb-4">
+        <div class="col-12">
+            {% if current_user.role == 'admin' %}
+                <div class="alert alert-primary">
+                    <div class="row align-items-center">
+                        <div class="col">
+                            <h5 class="mb-1">
+                                <i class="fas fa-shield-alt me-2"></i>
+                                Admin Access
+                            </h5>
+                            <p class="mb-0">You have full admin privileges and access to all features!</p>
+                        </div>
+                        <div class="col-auto">
+                            <a href="{{ url_for('admin_dashboard') }}" class="btn btn-primary">
+                                <i class="fas fa-shield-alt me-2"></i>Admin Dashboard
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            {% elif current_user.email == 'danfordkiliba@gmail.com' %}
+                <div class="alert alert-warning">
+                    <div class="row align-items-center">
+                        <div class="col">
+                            <h5 class="mb-1">
+                                <i class="fas fa-crown me-2"></i>
+                                Owner Access
+                            </h5>
+                            <p class="mb-0">You are the owner. Click below to get admin privileges and access all website data.</p>
+                        </div>
+                        <div class="col-auto">
+                            <a href="{{ url_for('promote_to_admin') }}" class="btn btn-warning">
+                                <i class="fas fa-crown me-2"></i>Get Admin Access
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            {% elif current_user.subscription_tier == 'free' and current_user.role != 'admin' %}
+                {% if current_user.is_trial_active() %}
+                    <div class="alert alert-info">
+                        <div class="row align-items-center">
+                            <div class="col">
+                                <h5 class="mb-1">
+                                    <i class="fas fa-clock me-2"></i>
+                                    Trial Active
+                                </h5>
+                                <p class="mb-0">Your trial expires on {{ current_user.trial_end.strftime('%B %d, %Y') }}. Upgrade to Pro for unlimited access!</p>
+                            </div>
+                            <div class="col-auto">
+                                <a href="{{ url_for('upgrade_subscription') }}" class="btn btn-primary">
+                                    <i class="fas fa-crown me-2"></i>Upgrade to Pro
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+                {% else %}
+                    <div class="alert alert-warning">
+                        <div class="row align-items-center">
+                            <div class="col">
+                                <h5 class="mb-1">
+                                    <i class="fas fa-exclamation-triangle me-2"></i>
+                                    Trial Expired
+                                </h5>
+                                <p class="mb-0">Your trial has expired. Upgrade to Pro to continue using all features!</p>
+                            </div>
+                            <div class="col-auto">
+                                <a href="{{ url_for('upgrade_subscription') }}" class="btn btn-warning">
+                                    <i class="fas fa-crown me-2"></i>Upgrade Now
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+                {% endif %}
+            {% elif current_user.role == 'admin' %}
+                <div class="alert alert-success" style="border-left: 4px solid #10b981;">
+                    <div class="row align-items-center">
+                        <div class="col">
+                            <h5 class="mb-1">
+                                <i class="fas fa-shield-alt me-2"></i>
+                                Administrator Access
+                            </h5>
+                            <p class="mb-0">You have full access to all features and system administration tools.</p>
+                        </div>
+                        <div class="col-auto">
+                            <a href="{{ url_for('admin_dashboard') }}" class="btn btn-outline-success">
+                                <i class="fas fa-cog me-1"></i>Admin Dashboard
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            {% elif current_user.subscription_tier == 'pro' %}
+                <div class="alert alert-success">
+                    <div class="row align-items-center">
+                        <div class="col">
+                            <h5 class="mb-1">
+                                <i class="fas fa-crown me-2"></i>
+                                Pro Subscription Active
+                            </h5>
+                            <p class="mb-0">Your pro subscription is active until {{ current_user.subscription_expires.strftime('%B %d, %Y') }}.</p>
+                        </div>
+                        <div class="col-auto">
+                            <span class="badge bg-success p-2">
+                                <i class="fas fa-check me-1"></i>All Features Available
+                            </span>
+                        </div>
+                    </div>
+                </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Main Content -->
+    <div class="row g-4">
+        <!-- Modern Sidebar - Analysis Modules -->
+        <div class="col-md-3">
+            <!-- Analysis Modules Section -->
+            <div class="modern-sidebar-card mb-4">
+                <div class="sidebar-header">
+                    <div class="header-icon">
+                        <i class="fas fa-cubes"></i>
+                    </div>
+                    <h5 class="header-title">Analysis Modules</h5>
+                    <div class="header-subtitle">Choose your analysis path</div>
+                </div>
+                <div class="sidebar-content">
+                    <div class="nav-item active" onclick="showModule('dashboard')">
+                        <div class="nav-icon">
+                            <i class="fas fa-tachometer-alt"></i>
+                        </div>
+                        <div class="nav-content">
+                            <div class="nav-title">Dashboard</div>
+                            <div class="nav-subtitle">Overview and quick insights</div>
+                        </div>
+                        <div class="nav-indicator">
+                            <i class="fas fa-chevron-right"></i>
+                        </div>
+                    </div>
+                    
+                    <div class="nav-item" onclick="showModule('data-upload')">
+                        <div class="nav-icon">
+                            <i class="fas fa-upload"></i>
+                        </div>
+                        <div class="nav-content">
+                            <div class="nav-title">Data Upload & Cleaning</div>
+                            <div class="nav-subtitle">Import and clean your data</div>
+                        </div>
+                        <div class="nav-indicator">
+                            <i class="fas fa-chevron-right"></i>
+                        </div>
+                    </div>
+                    
+                    <div class="nav-item" onclick="showModule('visualizations')">
+                        <div class="nav-icon">
+                            <i class="fas fa-chart-bar"></i>
+                        </div>
+                        <div class="nav-content">
+                            <div class="nav-title">Visualizations</div>
+                            <div class="nav-subtitle">Interactive charts and plots</div>
+                        </div>
+                        <div class="nav-indicator">
+                            <i class="fas fa-chevron-right"></i>
+                        </div>
+                    </div>
+                    
+                    <div class="nav-item" onclick="showModule('3d-polynomial')">
+                        <div class="nav-icon">
+                            <i class="fas fa-cube"></i>
+                        </div>
+                        <div class="nav-content">
+                            <div class="nav-title">3D Polynomial Regression</div>
+                            <div class="nav-subtitle">Interactive 3D machine learning visualization</div>
+                        </div>
+                        <div class="nav-indicator">
+                            <i class="fas fa-chevron-right"></i>
+                        </div>
+                    </div>
+                    
+                    <div class="nav-item" onclick="showModule('statistics')">
+                        <div class="nav-icon">
+                            <i class="fas fa-calculator"></i>
+                        </div>
+                        <div class="nav-content">
+                            <div class="nav-title">Statistics</div>
+                            <div class="nav-subtitle">Descriptive and statistical analysis</div>
+                        </div>
+                        <div class="nav-indicator">
+                            <i class="fas fa-chevron-right"></i>
+                        </div>
+                    </div>
+                    
+                    <div class="nav-item" onclick="showModule('machine-learning')">
+                        <div class="nav-icon">
+                            <i class="fas fa-brain"></i>
+                        </div>
+                        <div class="nav-content">
+                            <div class="nav-title">Machine Learning</div>
+                            <div class="nav-subtitle">Train models and predictions</div>
+                        </div>
+                        <div class="nav-indicator">
+                            <i class="fas fa-chevron-right"></i>
+                        </div>
+                    </div>
+                    
+                    <div class="nav-item" onclick="showModule('predictions')">
+                        <div class="nav-icon">
+                            <i class="fas fa-magic"></i>
+                        </div>
+                        <div class="nav-content">
+                            <div class="nav-title">Predictions & Equations</div>
+                            <div class="nav-subtitle">Make predictions with models</div>
+                        </div>
+                        <div class="nav-indicator">
+                            <i class="fas fa-chevron-right"></i>
+                        </div>
+                    </div>
+                    
+                    <div class="nav-item" onclick="showModule('reverse-engineering')">
+                        <div class="nav-icon">
+                            <i class="fas fa-cogs"></i>
+                        </div>
+                        <div class="nav-content">
+                            <div class="nav-title">Reverse Engineering</div>
+                            <div class="nav-subtitle">Discover hidden relationships</div>
+                        </div>
+                        <div class="nav-indicator">
+                            <i class="fas fa-chevron-right"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Time Aggregation Controls -->
+            <div class="modern-sidebar-card">
+                <div class="sidebar-header">
+                    <div class="header-icon">
+                        <i class="fas fa-calendar-alt"></i>
+                    </div>
+                    <h5 class="header-title">Time Aggregation</h5>
+                    <div class="header-subtitle">Configure temporal analysis</div>
+                </div>
+                <div class="sidebar-content">
+                    <div class="form-group">
+                        <label for="datetime-column" class="form-label">Select datetime column</label>
+                        <select class="modern-select" id="datetime-column">
+                            <option value="">Select column</option>
+                        </select>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="time-period" class="form-label">Period</label>
+                            <select class="modern-select" id="time-period">
+                                <option value="daily">Daily</option>
+                                <option value="weekly">Weekly</option>
+                                <option value="monthly">Monthly</option>
+                                <option value="quarterly">Quarterly</option>
+                                <option value="yearly">Yearly</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="aggregation" class="form-label">Aggregation</label>
+                            <select class="modern-select" id="aggregation">
+                                <option value="mean">Mean</option>
+                                <option value="sum">Sum</option>
+                                <option value="min">Min</option>
+                                <option value="max">Max</option>
+                                <option value="count">Count</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+                <div class="sidebar-footer">
+                    <div class="version-badge">
+                        <i class="fas fa-code-branch"></i>
+                        <span>Version 2.0</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Main Content Area -->
+        <div class="col-md-9">
+            <!-- Module Content -->
+            <div id="dashboard-module" class="module-content">
+                <div class="row g-4 mb-4">
+                    <!-- Current Status -->
+                    <div class="col-lg-6">
+                        <div class="card h-100">
+                            <div class="card-header">
+                                <h5 class="fw-bold mb-0">
+                                    <i class="fas fa-clock me-2"></i>
+                                    Current Status
+                                </h5>
+                            </div>
+                            <div class="card-body text-center py-5">
+                                <div class="mb-4">
+                                    <i class="fas fa-upload fa-3x text-primary"></i>
+                                </div>
+                                <h4 class="fw-bold mb-3">Ready to Start</h4>
+                                <p class="text-muted mb-4">Launch DANALYTICA to begin your data analysis journey</p>
+                                <a href="{{ url_for('launch_tool') }}" class="btn btn-primary px-4">
+                                    <i class="fas fa-rocket me-2"></i>Launch Tool
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- Data Insights -->
+                    <div class="col-lg-6">
+            <div class="card h-100">
+                            <div class="card-header">
+                                <h5 class="fw-bold mb-0">
+                                    <i class="fas fa-lightbulb me-2"></i>
+                                    Data Insights
+                                </h5>
+                            </div>
+                            <div class="card-body text-center py-5">
+                                <div class="mb-4">
+                                    <i class="fas fa-lightbulb fa-3x text-warning"></i>
+                                </div>
+                                <h4 class="fw-bold mb-3">Data Insights will appear after uploading data</h4>
+                                <p class="text-muted mb-4">Our analytics engine will analyze your data patterns and provide intelligent recommendations</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+                <!-- Platform Features -->
+                <div class="card mb-4">
+                <div class="card-header">
+                        <h5 class="fw-bold mb-0">
+                            <i class="fas fa-star me-2"></i>
+                            Platform Features
+                    </h5>
+                </div>
+                    <div class="card-body pb-2">
+                        <div class="text-center mb-4">
+                            <h5 class="fw-bold">Comprehensive data analysis toolkit</h5>
+                        </div>
+                        
+                        <div class="row g-4">
+                            <!-- Smart Data Import -->
+                            <div class="col-md-4">
+                                <div class="card h-100">
+                                    <div class="card-body text-center p-4">
+                                        <div class="mb-3">
+                                            <i class="fas fa-database fa-2x text-primary"></i>
+                                        </div>
+                                        <h5 class="fw-bold">Smart Data Import</h5>
+                                        <p class="small text-muted">Automatic data type detection and quality assessment</p>
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <!-- Interactive Visualizations -->
+                            <div class="col-md-4">
+                                <div class="card h-100">
+                                    <div class="card-body text-center p-4">
+                                        <div class="mb-3">
+                                            <i class="fas fa-chart-line fa-2x text-info"></i>
+                                        </div>
+                                        <h5 class="fw-bold">Interactive Visualizations</h5>
+                                        <p class="small text-muted">Professional charts with real-time data insights</p>
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <!-- Machine Learning Model Training -->
+                            <div class="col-md-4">
+                                <div class="card h-100">
+                                    <div class="card-body text-center p-4">
+                                        <div class="mb-3">
+                                            <i class="fas fa-robot fa-2x text-success"></i>
+                                        </div>
+                                        <h5 class="fw-bold">ML Model Training</h5>
+                                        <p class="small text-muted">Multiple ML algorithms with automatic optimization</p>
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <!-- Instant Predictions -->
+                            <div class="col-md-4">
+                                <div class="card h-100">
+                                    <div class="card-body text-center p-4">
+                                        <div class="mb-3">
+                                            <i class="fas fa-bolt fa-2x text-warning"></i>
+                                        </div>
+                                        <h5 class="fw-bold">Instant Predictions</h5>
+                                        <p class="small text-muted">Real-time predictions with confidence intervals</p>
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <!-- Process Optimization -->
+                            <div class="col-md-4">
+                                <div class="card h-100">
+                                    <div class="card-body text-center p-4">
+                                        <div class="mb-3">
+                                            <i class="fas fa-bullseye fa-2x text-danger"></i>
+                                        </div>
+                                        <h5 class="fw-bold">Process Optimization</h5>
+                                        <p class="small text-muted">Advanced reverse engineering for target achievement</p>
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <!-- Professional Reports -->
+                            <div class="col-md-4">
+                                <div class="card h-100">
+                                    <div class="card-body text-center p-4">
+                                        <div class="mb-3">
+                                            <i class="fas fa-file-alt fa-2x text-secondary"></i>
+                        </div>
+                                        <h5 class="fw-bold">Professional Reports</h5>
+                                        <p class="small text-muted">Comprehensive analysis reports with actionable insights</p>
+                        </div>
+                    </div>
+                </div>
+                            
+                            <!-- 3D Polynomial Regression -->
+                            <div class="col-md-4">
+                                <div class="card h-100" style="cursor: pointer;" onclick="showModule('3d-polynomial')">
+                                    <div class="card-body text-center p-4">
+                                        <div class="mb-3">
+                                            <i class="fas fa-cube fa-2x text-info"></i>
+                                        </div>
+                                        <h5 class="fw-bold">3D Polynomial Regression</h5>
+                                        <p class="small text-muted">Interactive 3D machine learning visualization</p>
+                                        <div class="mt-2">
+                                            <span class="badge bg-info">Integrated</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <!-- Enhanced Statistics -->
+                            <div class="col-md-4">
+                                <div class="card h-100" style="cursor: pointer;" onclick="showModule('statistics')">
+                                    <div class="card-body text-center p-4">
+                                        <div class="mb-3">
+                                            <i class="fas fa-chart-pie fa-2x text-success"></i>
+                                        </div>
+                                        <h5 class="fw-bold">Enhanced Statistics</h5>
+                                        <p class="small text-muted">Advanced normality tests and distribution analysis</p>
+                                        <div class="mt-2">
+                                            <span class="badge bg-success">Enhanced</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <!-- Distribution Analysis moved to DANALYTICA Analytics Tool -->
+            </div>
+        </div>
+    </div>
+
+                <!-- Tool Controls -->
+                <h4 class="mb-4" style="color: #1f2937; font-weight: 700;">
+                    <i class="fas fa-charging-station me-2" style="color: #3b82f6;"></i>
+                    Analytics Tool
+                </h4>
+                
+                <!-- Tool Launch Section -->
+                <div class="card mb-4">
+                    <div class="card-body">
+                        {% if session.get('tool_running', False) %}
+                            <!-- Tool is running - show iframe -->
+                            <div style="height: calc(100vh - 300px); border: none; border-radius: 15px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.1);">
+                                <iframe 
+                                    src="{{ session.get('tool_url', 'http://localhost:8501') }}"
+                                    style="width: 100%; height: 100%; border: none;"
+                                    title="DANALYTICA Analytics Tool"
+                                    allow="fullscreen"
+                                    sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox">
+                                </iframe>
+                            </div>
+                            <div class="mt-3 text-center">
+                                <a href="{{ url_for('stop_tool') }}" class="btn btn-danger">
+                                    <i class="fas fa-stop me-2"></i>Stop Tool
+                                </a>
+                            </div>
+                        {% else %}
+                            <!-- Tool is not running - show launch button -->
+                            <div class="text-center py-5">
+                                <div class="mb-4">
+                                    <i class="fas fa-chart-line fa-4x text-primary"></i>
+                                </div>
+                                <h4 class="fw-bold mb-3">Launch Analytics Tool</h4>
+                                <p class="text-muted mb-4">Start the DANALYTICA Analytics Tool to begin your data analysis</p>
+                                <a href="{{ url_for('launch_tool') }}" class="btn btn-primary btn-lg">
+                                    <i class="fas fa-rocket me-2"></i>Launch Tool
+                                </a>
+                            </div>
+                        {% endif %}
+                    </div>
+                </div>
+                
+            </div>
+            </div>
+            
+            <!-- Other Module Content (hidden by default) -->
+            <div id="data-upload-module" class="module-content" style="display: none;">
+                <div class="card">
+                    <div class="card-header">
+                        <h5 class="fw-bold mb-0">
+                            <i class="fas fa-upload me-2"></i>
+                            Data Upload & Cleaning
+                        </h5>
+                    </div>
+                    <div class="card-body">
+                        <p class="text-center">Please launch the tool to access this feature.</p>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- 3D Polynomial Regression Module -->
+            <div id="3d-polynomial-module" class="module-content" style="display: none;">
+                <div class="card">
+                    <div class="card-header">
+                        <h5 class="fw-bold mb-0">
+                            <i class="fas fa-cube me-2"></i>
+                            3D Polynomial Regression
+                        </h5>
+                    </div>
+                    <div class="card-body">
+                        <!-- Data Status Banner -->
+                        <div class="alert alert-info" id="polynomial-data-status">
+                            <div class="d-flex align-items-center">
+                                <i class="fas fa-info-circle me-2"></i>
+                                <div>
+                                    <strong>Data Integration:</strong> This tool uses data uploaded and cleaned in the tool.
+                                    <span id="polynomial-data-info">Loading data information...</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Control Panel -->
+                        <div class="row mb-4">
+                            <div class="col-md-8">
+                                <div class="card">
+                                    <div class="card-body">
+                                        <h6 class="fw-bold mb-3">Column Selection</h6>
+                                        <div class="row g-3">
+                                            <div class="col-md-4">
+                                                <label for="polynomial-x-column" class="form-label">X Axis</label>
+                                                <select id="polynomial-x-column" class="form-select">
+                                                    <option value="">Select X column...</option>
+                                                </select>
+                                            </div>
+                                            <div class="col-md-4">
+                                                <label for="polynomial-y-column" class="form-label">Y Axis</label>
+                                                <select id="polynomial-y-column" class="form-select">
+                                                    <option value="">Select Y column...</option>
+                                                </select>
+                                            </div>
+                                            <div class="col-md-4">
+                                                <label for="polynomial-z-column" class="form-label">Z Axis (Target)</label>
+                                                <select id="polynomial-z-column" class="form-select">
+                                                    <option value="">Select Z column...</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="card">
+                                    <div class="card-body">
+                                        <h6 class="fw-bold mb-3">Polynomial Settings</h6>
+                                        <label for="polynomial-degree-slider" class="form-label">
+                                            Polynomial Degree: <span id="polynomial-degree-value">2</span>
+                                        </label>
+                                        <input type="range" class="form-range" id="polynomial-degree-slider" 
+                                               min="1" max="5" value="2">
+                                        <button id="generate-polynomial-plot" class="btn btn-primary w-100 mt-3">
+                                            <i class="fas fa-cube me-2"></i>Generate 3D Plot
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Results -->
+                        <div id="polynomial-results" style="display: none;">
+                            <div class="row mb-3">
+                                <div class="col-12">
+                                    <div class="alert alert-success" id="polynomial-metrics">
+                                        <h6 class="fw-bold mb-2">Model Performance</h6>
+                                        <div id="polynomial-r2-score"></div>
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <!-- 3D Plot Container -->
+                            <div class="card">
+                                <div class="card-header d-flex justify-content-between align-items-center">
+                                    <h6 class="fw-bold mb-0" id="polynomial-plot-title">3D Polynomial Regression</h6>
+                                    <button id="reset-polynomial-view" class="btn btn-outline-secondary btn-sm">
+                                        <i class="fas fa-redo me-1"></i>Reset View
+                                    </button>
+                                </div>
+                                <div class="card-body">
+                                    <div id="polynomial-plot-3d" style="height: 600px;"></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Alert Container -->
+                        <div id="polynomial-alert-wrap"></div>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Other modules would be defined similarly -->
+        </div>
+    </div>
+</div>
+
+<script>
+function showModule(moduleId) {
+    // Hide all modules
+    document.querySelectorAll('.module-content').forEach(module => {
+        module.style.display = 'none';
+    });
+    
+    // Show selected module
+    document.getElementById(moduleId + '-module').style.display = 'block';
+    
+    // Update active state in sidebar
+    document.querySelectorAll('.list-group-item').forEach(item => {
+        item.classList.remove('active');
+    });
+    
+    // Find and activate the clicked item
+    const clickedItem = Array.from(document.querySelectorAll('.list-group-item')).find(
+        item => item.getAttribute('onclick') === `showModule('${moduleId}')`
+    );
+    
+    if (clickedItem) {
+        clickedItem.classList.add('active');
+    }
+    
+    // If data upload module is selected, fetch columns for dropdowns
+    if (moduleId === 'data-upload') {
+        fetchDataColumns();
+    }
+    
+    // If visualizations module is selected, prepare visualization options
+    if (moduleId === 'visualizations') {
+        prepareVisualizationOptions();
+    }
+    
+    // If statistics module is selected, fetch statistics
+    if (moduleId === 'statistics') {
+        fetchStatistics();
+    }
+    
+    // If machine learning module is selected, prepare model options
+    if (moduleId === 'machine-learning') {
+        prepareModelOptions();
+    }
+    
+    // If predictions module is selected, fetch available models
+    if (moduleId === 'predictions') {
+        fetchAvailableModels();
+    }
+    
+    // If reverse engineering module is selected, prepare options
+    if (moduleId === 'reverse-engineering') {
+        prepareReverseEngineeringOptions();
+    }
+    
+    // If 3D polynomial module is selected, prepare options
+    if (moduleId === '3d-polynomial') {
+        prepare3DPolynomialOptions();
+    }
+}
+
+// Tool launch function removed - tool is being rebuilt
+{# Commented out with Jinja syntax to prevent url_for processing
+function launchTool() {
+    window.location.href = "{{ url_for('launch_tool') }}";
+}
+#}
+
+// Global variable to store data state
+let dataLoaded = false;
+let columnData = null;
+
+// Helper functions for module functionality
+function fetchDataColumns() {
+    // Fetch column data from the server
+    fetch('/api/data/columns')
+        .then(response => {
+            if (!response.ok) {
+                throw new Error('No data available');
+            }
+            return response.json();
+        })
+        .then(data => {
+            // Store column data globally
+            columnData = data;
+            dataLoaded = true;
+            
+            // Show data preview
+            fetchDataPreview();
+            
+            // Show cleaning options
+            document.getElementById('cleaning-options').style.display = 'block';
+        })
+        .catch(error => {
+            console.error('Error fetching columns:', error);
+            // Show file upload form if no data is available
+            document.getElementById('data-preview-container').style.display = 'none';
+            document.getElementById('cleaning-options').style.display = 'none';
+        });
+}
+
+function fetchDataPreview() {
+    // Fetch data preview
+    fetch('/api/data/preview')
+        .then(response => {
+            if (!response.ok) {
+                throw new Error('No preview available');
+            }
+            return response.json();
+        })
+        .then(data => {
+            // Show data preview
+            const previewContainer = document.getElementById('data-preview-container');
+            const previewTable = document.getElementById('data-preview-table');
+            
+            // Create table header
+            let headerHtml = '<thead><tr>';
+            data.columns.forEach(col => {
+                headerHtml += `<th>${col}</th>`;
+            });
+            headerHtml += '</tr></thead>';
+            
+            // Create table body
+            let bodyHtml = '<tbody>';
+            data.preview.forEach(row => {
+                bodyHtml += '<tr>';
+                data.columns.forEach(col => {
+                    bodyHtml += `<td>${row[col] !== null && row[col] !== undefined ? row[col] : 'N/A'}</td>`;
+                });
+                bodyHtml += '</tr>';
+            });
+            bodyHtml += '</tbody>';
+            
+            previewTable.innerHTML = headerHtml + bodyHtml;
+            previewContainer.style.display = 'block';
+        })
+        .catch(error => {
+            console.error('Error fetching preview:', error);
+        });
+}
+
+function prepareVisualizationOptions() {
+    // If data is loaded, populate visualization dropdowns
+    if (!dataLoaded) {
+        fetch('/api/data/columns')
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error('No data available');
+                }
+                return response.json();
+            })
+            .then(data => {
+                columnData = data;
+                dataLoaded = true;
+                populateVisualizationDropdowns(data);
+            })
+            .catch(error => {
+                console.error('Error fetching columns for visualization:', error);
+                alert('Please upload data first before using visualizations.');
+            });
+    } else {
+        populateVisualizationDropdowns(columnData);
+    }
+}
+
+function populateVisualizationDropdowns(data) {
+    // Populate X and Y axis dropdowns
+    const xAxis = document.getElementById('x-axis');
+    const yAxis = document.getElementById('y-axis');
+    const colorBy = document.getElementById('color-by');
+    
+    if (!xAxis || !yAxis || !colorBy) return;
+    
+    // Clear existing options
+    xAxis.innerHTML = '';
+    yAxis.innerHTML = '';
+    colorBy.innerHTML = '<option value="">None</option>';
+    
+    // Add options
+    data.columns.forEach(col => {
+        xAxis.innerHTML += `<option value="${col}">${col}</option>`;
+        yAxis.innerHTML += `<option value="${col}">${col}</option>`;
+        colorBy.innerHTML += `<option value="${col}">${col}</option>`;
+    });
+}
+
+function fetchStatistics() {
+    // Fetch statistics for the current dataset
+    if (!dataLoaded) {
+        fetch('/api/data/columns')
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error('No data available');
+                }
+                return response.json();
+            })
+            .then(data => {
+                columnData = data;
+                dataLoaded = true;
+                fetchAndDisplayStatistics();
+            })
+            .catch(error => {
+                console.error('Error fetching columns for statistics:', error);
+                alert('Please upload data first before viewing statistics.');
+            });
+    } else {
+        fetchAndDisplayStatistics();
+    }
+}
+
+function fetchAndDisplayStatistics() {
+    fetch('/api/data/statistics')
+        .then(response => {
+            if (!response.ok) {
+                throw new Error('No statistics available');
+            }
+            return response.json();
+        })
+        .then(data => {
+            // Display statistics in the table
+            const statsTable = document.getElementById('stats-table');
+            if (!statsTable) return;
+            
+            let tableHtml = '<thead><tr>' +
+                '<th>Feature</th>' +
+                '<th>Count</th>' +
+                '<th>Mean</th>' +
+                '<th>Std</th>' +
+                '<th>Variance</th>' +
+                '<th>Skewness</th>' +
+                '<th>Kurtosis</th>' +
+                '<th>Min</th>' +
+                '<th>25%</th>' +
+                '<th>50%</th>' +
+                '<th>75%</th>' +
+                '<th>Max</th>' +
+                '<th>Range</th>' +
+                '<th>IQR</th>' +
+                '<th>CV (%)</th>' +
+                '<th>Outliers</th>' +
+                '<th>Outliers (%)</th>' +
+                '</tr></thead><tbody>';
+            
+            // Add numeric statistics
+            Object.entries(data.numeric_statistics).forEach(([feature, stats]) => {
+                const fmt = v => (v !== null && v !== undefined && !Number.isNaN(v)) ? Number(v).toFixed(2) : 'N/A';
+                tableHtml += `<tr>
+                    <td>${feature}</td>
+                    <td>${stats.count ?? '0'}</td>
+                    <td>${fmt(stats.mean)}</td>
+                    <td>${fmt(stats.std)}</td>
+                    <td>${fmt(stats.variance)}</td>
+                    <td>${fmt(stats.skewness)}</td>
+                    <td>${fmt(stats.kurtosis)}</td>
+                    <td>${fmt(stats.min)}</td>
+                    <td>${fmt(stats['25%'])}</td>
+                    <td>${fmt(stats['50%'])}</td>
+                    <td>${fmt(stats['75%'])}</td>
+                    <td>${fmt(stats.max)}</td>
+                    <td>${fmt(stats.range)}</td>
+                    <td>${fmt(stats.iqr)}</td>
+                    <td>${fmt(stats.cv_percent)}</td>
+                    <td>${stats.outlier_count ?? '0'}</td>
+                    <td>${fmt(stats.outlier_percent)}</td>
+                </tr>`;
+            });
+            
+            tableHtml += '</tbody>';
+            statsTable.innerHTML = tableHtml;
+            
+            // Populate distribution feature select
+            const distributionFeature = document.getElementById('distribution-feature');
+            if (distributionFeature) {
+                distributionFeature.innerHTML = '';
+                Object.keys(data.numeric_statistics).forEach(feature => {
+                    distributionFeature.innerHTML += `<option value="${feature}">${feature}</option>`;
+                });
+            }
+        })
+        .catch(error => {
+            console.error('Error fetching statistics:', error);
+        });
+}
+
+function prepareModelOptions() {
+    // Prepare model options for machine learning
+    if (!dataLoaded) {
+        fetch('/api/data/columns')
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error('No data available');
+                }
+                return response.json();
+            })
+            .then(data => {
+                columnData = data;
+                dataLoaded = true;
+                populateModelOptions(data);
+            })
+            .catch(error => {
+                console.error('Error fetching columns for ML:', error);
+                alert('Please upload data first before using machine learning.');
+            });
+    } else {
+        populateModelOptions(columnData);
+    }
+}
+
+function populateModelOptions(data) {
+    // Populate target variable and feature selection dropdowns
+    const targetVariable = document.getElementById('target-variable');
+    const featureSelection = document.getElementById('feature-selection');
+    
+    if (!targetVariable || !featureSelection) return;
+    
+    // Clear existing options
+    targetVariable.innerHTML = '';
+    featureSelection.innerHTML = '';
+    
+    // Add options
+    data.columns.forEach(col => {
+        targetVariable.innerHTML += `<option value="${col}">${col}</option>`;
+        
+        // Add checkboxes for features
+        const checkbox = document.createElement('div');
+        checkbox.className = 'form-check';
+        checkbox.innerHTML = `
+            <input class="form-check-input" type="checkbox" value="${col}" id="feature-${col}">
+            <label class="form-check-label" for="feature-${col}">
+                ${col}
+            </label>
+        `;
+        featureSelection.appendChild(checkbox);
+    });
+}
+
+function fetchAvailableModels() {
+    // For predictions module
+    // This would fetch available trained models
+    if (!dataLoaded) {
+        alert('Please train models in the Machine Learning section before making predictions.');
+        return;
+    }
+    
+    // In a real implementation, this would fetch models from the server
+    // For now, we'll just simulate it
+    const predictionModel = document.getElementById('prediction-model');
+    if (predictionModel) {
+        predictionModel.innerHTML = `
+            <option value="model1">Linear Regression Model</option>
+            <option value="model2">Random Forest Model</option>
+            <option value="model3">Gradient Boosting Model</option>
+        `;
+        
+        // Enable the predict button
+        document.getElementById('predict-btn').disabled = false;
+        
+        // Show input fields for predictions
+        const predictionInputs = document.getElementById('prediction-inputs');
+        if (predictionInputs && columnData) {
+            predictionInputs.innerHTML = '';
+            
+            // Generate input fields for features
+            columnData.columns.slice(0, 5).forEach(feature => {
+                const inputGroup = document.createElement('div');
+                inputGroup.className = 'mb-3';
+                inputGroup.innerHTML = `
+                    <label class="form-label">${feature}</label>
+                    <input type="number" class="form-control" id="input-${feature}" placeholder="Enter value">
+                `;
+                predictionInputs.appendChild(inputGroup);
+            });
+        }
+    }
+}
+
+function prepareReverseEngineeringOptions() {
+    // For reverse engineering module
+    if (!dataLoaded) {
+        alert('Please upload data and train models before using reverse engineering.');
+        return;
+    }
+    
+    // In a real implementation, this would fetch models from the server
+    // For now, we'll just simulate it
+    const reModel = document.getElementById('re-model');
+    if (reModel) {
+        reModel.innerHTML = `
+            <option value="model1">Linear Regression Model</option>
+            <option value="model2">Random Forest Model</option>
+            <option value="model3">Gradient Boosting Model</option>
+        `;
+        
+        // Enable the constraint button and form submission
+        document.getElementById('add-constraint').disabled = false;
+        document.querySelector('#reverse-engineering-form button[type="submit"]').disabled = false;
+        
+        // Show constraint inputs
+        const constraintInputs = document.getElementById('constraint-inputs');
+        if (constraintInputs && columnData) {
+            constraintInputs.innerHTML = '';
+            
+            // Generate constraint fields for features
+            columnData.columns.slice(0, 3).forEach(feature => {
+                const constraintGroup = document.createElement('div');
+                constraintGroup.className = 'mb-2 border-bottom pb-2';
+                constraintGroup.innerHTML = `
+                    <div class="row">
+                        <div class="col-5">
+                            <label class="form-label">${feature}</label>
+                        </div>
+                        <div class="col-3">
+                            <select class="form-select form-select-sm">
+                                <option value="range">Range</option>
+                                <option value="min">Min</option>
+                                <option value="max">Max</option>
+                                <option value="fixed">Fixed</option>
+                            </select>
+                        </div>
+                        <div class="col-4">
+                            <input type="number" class="form-control form-control-sm" placeholder="Value">
+                        </div>
+                    </div>
+                `;
+                constraintInputs.appendChild(constraintGroup);
+            });
+        }
+    }
+}
+
+// Initialize form submissions
+document.addEventListener('DOMContentLoaded', function() {
+    // CSV upload form
+    const csvUploadForm = document.getElementById('csv-upload-form');
+    if (csvUploadForm) {
+        csvUploadForm.addEventListener('submit', function(e) {
+            // Don't prevent default - we want the form to actually submit
+            
+            // Display loading message
+            const submitBtn = csvUploadForm.querySelector('button[type="submit"]');
+            submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Processing...';
+            submitBtn.disabled = true;
+            
+            // Form will submit and redirect
+        });
+    }
+    
+    // Cleaning form
+    const cleaningForm = document.getElementById('cleaning-form');
+    if (cleaningForm) {
+        cleaningForm.addEventListener('submit', function(e) {
+            e.preventDefault();
+            
+            const missingStrategy = document.getElementById('missing-strategy').value;
+            const outlierStrategy = document.getElementById('outlier-strategy').value;
+            const scalingStrategy = document.getElementById('scaling-strategy').value;
+            const fillValue = document.getElementById('fill-value').value;
+            
+            // Simulate data cleaning process
+            alert(`Data cleaning applied: 
+                - Missing values: ${missingStrategy}
+                - Outliers: ${outlierStrategy} 
+                - Scaling: ${scalingStrategy}`);
+                
+            // In a real implementation, this would send the cleaning options to the server
+        });
+    }
+    
+    // Handle missing strategy change
+    const missingStrategy = document.getElementById('missing-strategy');
+    if (missingStrategy) {
+        missingStrategy.addEventListener('change', function() {
+            const fillValueInput = document.getElementById('fill-value');
+            if (this.value === 'fill-value') {
+                fillValueInput.style.display = 'block';
+            } else {
+                fillValueInput.style.display = 'none';
+            }
+        });
+    }
+    
+    // Visualization form
+    const visualizationForm = document.getElementById('visualization-form');
+    if (visualizationForm) {
+        visualizationForm.addEventListener('submit', function(e) {
+            e.preventDefault();
+            
+            const chartType = document.getElementById('chart-type').value;
+            const xAxis = document.getElementById('x-axis').value;
+            const yAxis = document.getElementById('y-axis').value;
+            const colorBy = document.getElementById('color-by').value;
+            
+            // In a real implementation, this would make an AJAX call to generate the chart
+            // For now, let's just show a placeholder
+            const chartContainer = document.getElementById('chart-container');
+            chartContainer.innerHTML = `
+                <div class="text-center p-5">
+                    <div class="mb-4">
+                        <i class="fas fa-chart-${chartType === 'bar' ? 'bar' : 'line'} fa-4x text-primary"></i>
+                    </div>
+                    <h4>Chart Generated</h4>
+                    <p>Chart Type: ${chartType}</p>
+                    <p>X-Axis: ${xAxis}</p>
+                    <p>Y-Axis: ${yAxis}</p>
+                    ${colorBy ? `<p>Colored by: ${colorBy}</p>` : ''}
+                </div>
+            `;
+        });
+    }
+    
+    // ML model form
+    const mlModelForm = document.getElementById('ml-model-form');
+    if (mlModelForm) {
+        mlModelForm.addEventListener('submit', function(e) {
+            e.preventDefault();
+            // Gather form inputs
+            const problemType = document.getElementById('problem-type')?.value;
+            const targetVariable = document.getElementById('target-variable')?.value;
+            
+            // Collect selected features
+            const selectedFeatures = [];
+            document.querySelectorAll('#feature-selection input:checked').forEach(checkbox => {
+                selectedFeatures.push(checkbox.value);
+            });
+            
+            if (!targetVariable) {
+                alert('Please select a target variable.');
+                return;
+            }
+            if (selectedFeatures.length === 0) {
+                alert('Please select at least one feature.');
+                return;
+            }
+            
+            const modelResults = document.getElementById('model-results');
+            const featureImportanceChart = document.getElementById('feature-importance-chart');
+            if (modelResults) {
+                modelResults.innerHTML = '<div class="text-center p-4">\n                    <div class="spinner-border text-primary" role="status">\n                      <span class="visually-hidden">Loading...</span>\n                    </div>\n                    <p class="mt-2">Auto-training models...</p>\n                </div>';
+            }
+            if (featureImportanceChart) {
+                featureImportanceChart.innerHTML = '';
+            }
+
+            // Call enhanced auto-train endpoint
+            fetch('/api/ml/auto-train', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    target_variable: targetVariable,
+                    features: selectedFeatures,
+                    max_models: 8
+                })
+            })
+            .then(res => res.json())
+            .then(data => {
+                if (data.error) {
+                    modelResults.innerHTML = `<div class="alert alert-danger">${data.error}</div>`;
+                    return;
+                }
+
+                const results = Array.isArray(data.results) ? data.results : [];
+
+                // Build results table
+                let html = '<div class="table-responsive"><table class="table table-striped">';
+                html += '<thead><tr><th>Model</th><th>Status</th><th>Primary Metric</th></tr></thead><tbody>';
+                results.forEach(r => {
+                    let metric = '';
+                    if (r.metrics) {
+                        if (typeof r.metrics.f1 === 'number') metric = `F1: ${r.metrics.f1.toFixed(3)}`;
+                        else if (typeof r.metrics.accuracy === 'number') metric = `Acc: ${r.metrics.accuracy.toFixed(3)}`;
+                        else if (typeof r.metrics.r2 === 'number') metric = `R²: ${r.metrics.r2.toFixed(3)}`;
+                        else if (typeof r.metrics.mae === 'number') metric = `MAE: ${r.metrics.mae.toFixed(3)}`;
+                    }
+                    html += `<tr><td>${r.model_name || '-'}</td><td>${r.status || '-'}</td><td>${metric}</td></tr>`;
+                });
+                html += '</tbody></table></div>';
+
+                if (modelResults) modelResults.innerHTML = html;
+
+                // Show best model summary if provided
+                if (data.best_model && featureImportanceChart) {
+                    const bm = data.best_model;
+                    let bmHtml = '<div class="alert alert-success"><strong>Best model:</strong> ' + (bm.model_name || '-') + '</div>';
+                    featureImportanceChart.innerHTML = bmHtml;
+                }
+            })
+            .catch(err => {
+                if (modelResults) modelResults.innerHTML = `<div class="alert alert-danger">${err}</div>`;
+            });
+        });
+    }
+    
+    // Setup predict button click handler
+    const predictBtn = document.getElementById('predict-btn');
+    if (predictBtn) {
+        predictBtn.addEventListener('click', function() {
+            const predictionResults = document.getElementById('prediction-results');
+            predictionResults.innerHTML = `
+                <div class="text-center p-3">
+                    <h5 class="text-primary mb-3">Prediction Results</h5>
+                    <div class="display-4">42.5</div>
+                    <p class="text-muted">Confidence: 85%</p>
+                    <div class="mt-3">
+                        <span class="badge bg-info">Range: 38.2 - 46.8</span>
+                    </div>
+                </div>
+            `;
+        });
+    }
+
+    // Modern Sidebar Navigation
+    function setupModernSidebar() {
+        const navItems = document.querySelectorAll('.nav-item');
+        
+        navItems.forEach(item => {
+            item.addEventListener('click', function() {
+                // Remove active class from all items
+                navItems.forEach(nav => nav.classList.remove('active'));
+                
+                // Add active class to clicked item
+                this.classList.add('active');
+                
+                // Add click animation
+                this.style.transform = 'scale(0.98)';
+                setTimeout(() => {
+                    this.style.transform = '';
+                }, 150);
+            });
+        });
+
+        // Add hover effects for better interactivity
+        navItems.forEach(item => {
+            item.addEventListener('mouseenter', function() {
+                this.style.transform = 'translateX(4px) scale(1.02)';
+            });
+            
+            item.addEventListener('mouseleave', function() {
+                if (!this.classList.contains('active')) {
+                    this.style.transform = '';
+                }
+            });
+        });
+    }
+
+    // Initialize modern sidebar
+    setupModernSidebar();
+});
+
+// 3D Polynomial Regression Functions
+function prepare3DPolynomialOptions() {
+    // Load columns for 3D polynomial regression
+    fetch3DPolynomialColumns();
+    
+    // Setup event listeners
+    const degreeSlider = document.getElementById('polynomial-degree-slider');
+    const degreeValue = document.getElementById('polynomial-degree-value');
+    const generateBtn = document.getElementById('generate-polynomial-plot');
+    const resetBtn = document.getElementById('reset-polynomial-view');
+    
+    if (degreeSlider && degreeValue) {
+        degreeSlider.addEventListener('input', () => {
+            degreeValue.textContent = degreeSlider.value;
+        });
+    }
+    
+    if (generateBtn) {
+        generateBtn.addEventListener('click', generate3DPolynomialRegression);
+    }
+    
+    if (resetBtn) {
+        resetBtn.addEventListener('click', () => {
+            const plotDiv = document.getElementById('polynomial-plot-3d');
+            if (plotDiv && plotDiv._fullLayout) {
+                Plotly.relayout('polynomial-plot-3d', {
+                    'scene.camera.eye': { x: 1.5, y: 1.5, z: 1.5 }
+                });
+            }
+        });
+    }
+}
+
+function fetch3DPolynomialColumns() {
+    const dataStatus = document.getElementById('polynomial-data-status');
+    const dataInfo = document.getElementById('polynomial-data-info');
+    
+    fetch('/api/data/columns')
+        .then(response => {
+            if (!response.ok) throw new Error('No data available');
+            return response.json();
+        })
+        .then(data => {
+            const numeric = data.numeric || [];
+            const totalRows = data.total_rows || 0;
+            
+            // Update data status
+            if (totalRows > 0) {
+                dataInfo.innerHTML = `<strong>${totalRows}</strong> rows, <strong>${numeric.length}</strong> numeric columns detected.`;
+                
+                if (numeric.length < 3) {
+                    dataStatus.className = 'alert alert-warning';
+                    dataStatus.innerHTML = `
+                        <div class="d-flex align-items-center">
+                            <i class="fas fa-exclamation-triangle me-2"></i>
+                            <div>
+                                <strong>Insufficient Data:</strong> Need at least 3 numeric columns for 3D regression. 
+                                Current: ${numeric.length} numeric columns. Please upload data with more numeric columns.
+                            </div>
+                        </div>
+                    `;
+                    return;
+                }
+
+                // Show success status
+                dataStatus.className = 'alert alert-success';
+                dataStatus.innerHTML = `
+                    <div class="d-flex align-items-center">
+                        <i class="fas fa-check-circle me-2"></i>
+                        <div>
+                            <strong>Data Ready:</strong> ${totalRows} rows, ${numeric.length} numeric columns available.
+                            <span class="ms-2">Columns: ${numeric.join(', ')}</span>
+                        </div>
+                    </div>
+                `;
+
+                // Populate dropdowns
+                const xColumn = document.getElementById('polynomial-x-column');
+                const yColumn = document.getElementById('polynomial-y-column');
+                const zColumn = document.getElementById('polynomial-z-column');
+                
+                if (xColumn && yColumn && zColumn) {
+                    const options = numeric.map(col => `<option value="${col}">${col}</option>`).join('');
+                    xColumn.innerHTML = '<option value="">Select X column...</option>' + options;
+                    yColumn.innerHTML = '<option value="">Select Y column...</option>' + options;
+                    zColumn.innerHTML = '<option value="">Select Z column...</option>' + options;
+
+                    // Smart auto-selection for geometallurgy data
+                    if (numeric.length >= 3) {
+                        const geoColumns = {
+                            x: numeric.find(col => col.toLowerCase().includes('grade') || col.toLowerCase().includes('size') || col.toLowerCase().includes('depth')) || numeric[0],
+                            y: numeric.find(col => col.toLowerCase().includes('recovery') || col.toLowerCase().includes('yield') || col.toLowerCase().includes('temp')) || numeric[1],
+                            z: numeric.find(col => col.toLowerCase().includes('target') || col.toLowerCase().includes('output') || col.toLowerCase().includes('result')) || numeric[2]
+                        };
+
+                        xColumn.value = geoColumns.x;
+                        yColumn.value = geoColumns.y;
+                        zColumn.value = geoColumns.z;
+                        
+                        show3DPolynomialAlert(`Smart selection applied: X=${geoColumns.x}, Y=${geoColumns.y}, Z=${geoColumns.z}`, 'info');
+                    }
+                }
+            }
+        })
+        .catch(error => {
+            dataStatus.className = 'alert alert-danger';
+            dataStatus.innerHTML = `
+                <div class="d-flex align-items-center">
+                    <i class="fas fa-exclamation-circle me-2"></i>
+                    <div>
+                        <strong>No Data Available:</strong> Please upload data first using the Upload Data section.
+                    </div>
+                </div>
+            `;
+        });
+}
+
+function generate3DPolynomialRegression() {
+    const xColumn = document.getElementById('polynomial-x-column').value;
+    const yColumn = document.getElementById('polynomial-y-column').value;
+    const zColumn = document.getElementById('polynomial-z-column').value;
+    const degree = document.getElementById('polynomial-degree-slider').value;
+    
+    if (!xColumn || !yColumn || !zColumn) {
+        show3DPolynomialAlert('Please select all three columns (X, Y, Z) for 3D regression.', 'warning');
+        return;
+    }
+    
+    if (xColumn === yColumn || yColumn === zColumn || xColumn === zColumn) {
+        show3DPolynomialAlert('Please select different columns for X, Y, and Z axes.', 'warning');
+        return;
+    }
+    
+    show3DPolynomialAlert('Generating 3D polynomial regression...', 'info');
+    
+    fetch('/api/ml/polynomial-3d', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+            x_column: xColumn,
+            y_column: yColumn,
+            z_column: zColumn,
+            degree: parseInt(degree)
+        })
+    })
+    .then(response => {
+        if (!response.ok) throw new Error('Failed to generate regression');
+        return response.json();
+    })
+    .then(data => {
+        // Update metrics
+        const r2Score = document.getElementById('polynomial-r2-score');
+        r2Score.innerHTML = `<strong>R² Score: ${data.r2_score.toFixed(4)}</strong> (${data.r2_score > 0.8 ? 'Excellent' : data.r2_score > 0.6 ? 'Good' : data.r2_score > 0.4 ? 'Fair' : 'Poor'} fit)`;
+        
+        // Update plot title
+        const plotTitle = document.getElementById('polynomial-plot-title');
+        plotTitle.textContent = `3D Polynomial Regression (Degree ${degree}) - ${xColumn} vs ${yColumn} vs ${zColumn}`;
+        
+        // Create 3D plot
+        create3DPolynomialPlot(data, xColumn, yColumn, zColumn);
+        
+        // Show results
+        document.getElementById('polynomial-results').style.display = 'block';
+        
+        show3DPolynomialAlert(`3D regression completed! R² Score: ${data.r2_score.toFixed(4)}`, 'success');
+    })
+    .catch(error => {
+        show3DPolynomialAlert('Error generating 3D regression: ' + error.message, 'danger');
+    });
+}
+
+function create3DPolynomialPlot(data, xColumn, yColumn, zColumn) {
+    const scatterTrace = {
+        x: data.scatter_data.x,
+        y: data.scatter_data.y,
+        z: data.scatter_data.z,
+        mode: 'markers',
+        marker: {
+            size: 5,
+            color: data.scatter_data.z,
+            colorscale: 'Viridis',
+            opacity: 0.7,
+            colorbar: {
+                title: zColumn
+            }
+        },
+        type: 'scatter3d',
+        name: 'Data Points'
+    };
+    
+    const surfaceTrace = {
+        x: data.surface_data.x,
+        y: data.surface_data.y,
+        z: data.surface_data.z,
+        type: 'surface',
+        colorscale: 'RdYlBu',
+        opacity: 0.6,
+        name: 'Regression Surface',
+        showscale: false
+    };
+    
+    const layout = {
+        title: `3D Polynomial Regression (R² = ${data.r2_score.toFixed(4)})`,
+        scene: {
+            xaxis: { title: xColumn },
+            yaxis: { title: yColumn },
+            zaxis: { title: zColumn },
+            camera: {
+                eye: { x: 1.5, y: 1.5, z: 1.5 }
+            }
+        },
+        margin: { l: 0, r: 0, b: 0, t: 40 }
+    };
+    
+    const config = {
+        responsive: true,
+        displayModeBar: true,
+        modeBarButtonsToRemove: ['pan2d', 'lasso2d']
+    };
+    
+    Plotly.newPlot('polynomial-plot-3d', [scatterTrace, surfaceTrace], layout, config);
+}
+
+function show3DPolynomialAlert(message, level = 'info') {
+    const alertWrap = document.getElementById('polynomial-alert-wrap');
+    alertWrap.innerHTML = `
+        <div class="alert alert-${level} alert-dismissible fade show" role="alert">
+            ${message}
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    `;
+}
+
+
+</script>
+    {% endif %}
+</div>
+{% endblock %}

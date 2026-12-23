@@ -1,0 +1,350 @@
+{% extends "base.html" %}
+
+{% block title %}Request Consultation - DANALYTICA{% endblock %}
+
+{% block content %}
+<div class="container py-5">
+    <!-- Header Section -->
+    <div class="row mb-5">
+        <div class="col-12">
+            <div class="card">
+                <div class="card-body p-5 text-center">
+                    <div class="feature-icon mb-4" style="width: 100px; height: 100px; font-size: 2.5rem;">
+                        <i class="fas fa-headset"></i>
+                    </div>
+                    <h2 class="fw-bold mb-3">Expert Consultation Services</h2>
+                    <p class="lead text-muted mb-0">
+                        Get personalized guidance from our team of geometallurgical experts. 
+                        Whether you need technical support, business strategy, or custom solutions, 
+                        we're here to help.
+                    </p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row g-4">
+        <!-- Consultation Form -->
+        <div class="col-lg-8">
+            <div class="card">
+                <div class="card-header">
+                    <h5 class="fw-bold mb-0">
+                        <i class="fas fa-edit me-2"></i>
+                        Request Consultation
+                    </h5>
+                </div>
+                <div class="card-body p-5">
+                    <form method="POST">
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label for="subject" class="form-label fw-bold">Subject *</label>
+                                <input type="text" class="form-control" id="subject" name="subject" required 
+                                       placeholder="Brief description of your request">
+                            </div>
+                            
+                            <div class="col-md-6">
+                                <label for="priority" class="form-label fw-bold">Priority *</label>
+                                <select class="form-select" id="priority" name="priority" required>
+                                    <option value="">Select priority</option>
+                                    <option value="low">Low - General inquiry</option>
+                                    <option value="medium" selected>Medium - Standard consultation</option>
+                                    <option value="high">High - Urgent matter</option>
+                                    <option value="urgent">Urgent - Critical issue</option>
+                                </select>
+                            </div>
+                            
+                            <div class="col-md-6">
+                                <label for="category" class="form-label fw-bold">Category *</label>
+                                <select class="form-select" id="category" name="category" required>
+                                    <option value="">Select category</option>
+                                    <option value="technical">Technical Support</option>
+                                    <option value="business">Business Strategy</option>
+                                    <option value="training">Training & Education</option>
+                                    <option value="custom">Custom Solution</option>
+                                    <option value="integration">System Integration</option>
+                                    <option value="optimization">Process Optimization</option>
+                                </select>
+                            </div>
+                            
+                            <div class="col-md-6">
+                                <label for="budget_range" class="form-label fw-bold">Budget Range</label>
+                                <select class="form-select" id="budget_range" name="budget_range">
+                                    <option value="">Select budget range</option>
+                                    <option value="under_5k">Under $5,000</option>
+                                    <option value="5k_15k">$5,000 - $15,000</option>
+                                    <option value="15k_50k">$15,000 - $50,000</option>
+                                    <option value="50k_100k">$50,000 - $100,000</option>
+                                    <option value="over_100k">Over $100,000</option>
+                                    <option value="discuss">Let's discuss</option>
+                                </select>
+                            </div>
+                            
+                            <div class="col-md-6">
+                                <label for="timeline" class="form-label fw-bold">Timeline</label>
+                                <select class="form-select" id="timeline" name="timeline">
+                                    <option value="">Select timeline</option>
+                                    <option value="asap">ASAP</option>
+                                    <option value="1_2_weeks">1-2 weeks</option>
+                                    <option value="1_month">1 month</option>
+                                    <option value="2_3_months">2-3 months</option>
+                                    <option value="3_6_months">3-6 months</option>
+                                    <option value="6_months_plus">6+ months</option>
+                                </select>
+                            </div>
+                            
+                            <div class="col-md-6">
+                                <label for="contact_preference" class="form-label fw-bold">Contact Preference</label>
+                                <select class="form-select" id="contact_preference" name="contact_preference">
+                                    <option value="">Select preference</option>
+                                    <option value="email" selected>Email</option>
+                                    <option value="phone">Phone Call</option>
+                                    <option value="video_call">Video Call</option>
+                                    <option value="in_person">In-Person Meeting</option>
+                                </select>
+                            </div>
+                            
+                            <div class="col-12">
+                                <label for="description" class="form-label fw-bold">Detailed Description *</label>
+                                <textarea class="form-control" id="description" name="description" rows="6" required
+                                          placeholder="Please provide a detailed description of your consultation needs, including any specific challenges, goals, or requirements..."></textarea>
+                            </div>
+                            
+                            <div class="col-12">
+                                <div class="d-grid">
+                                    <button type="submit" class="btn btn-primary btn-lg">
+                                        <i class="fas fa-paper-plane me-2"></i>Submit Consultation Request
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Information Sidebar -->
+        <div class="col-lg-4">
+            <!-- What We Offer -->
+            <div class="card mb-4">
+                <div class="card-header">
+                    <h6 class="fw-bold mb-0">
+                        <i class="fas fa-star me-2"></i>
+                        What We Offer
+                    </h6>
+                </div>
+                <div class="card-body">
+                    <div class="d-flex align-items-start mb-3">
+                        <i class="fas fa-check-circle text-success me-2 mt-1"></i>
+                        <small>Technical expertise in geometallurgy</small>
+                    </div>
+                    <div class="d-flex align-items-start mb-3">
+                        <i class="fas fa-check-circle text-success me-2 mt-1"></i>
+                        <small>Custom solution development</small>
+                    </div>
+                    <div class="d-flex align-items-start mb-3">
+                        <i class="fas fa-check-circle text-success me-2 mt-1"></i>
+                        <small>Process optimization strategies</small>
+                    </div>
+                    <div class="d-flex align-items-start mb-3">
+                        <i class="fas fa-check-circle text-success me-2 mt-1"></i>
+                        <small>Training and knowledge transfer</small>
+                    </div>
+                    <div class="d-flex align-items-start mb-3">
+                        <i class="fas fa-check-circle text-success me-2 mt-1"></i>
+                        <small>Ongoing support and maintenance</small>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Response Time -->
+            <div class="card mb-4">
+                <div class="card-header">
+                    <h6 class="fw-bold mb-0">
+                        <i class="fas fa-clock me-2"></i>
+                        Response Times
+                    </h6>
+                </div>
+                <div class="card-body">
+                    <div class="mb-2">
+                        <small class="text-muted">Urgent:</small>
+                        <div class="fw-bold">2-4 hours</div>
+                    </div>
+                    <div class="mb-2">
+                        <small class="text-muted">High:</small>
+                        <div class="fw-bold">24 hours</div>
+                    </div>
+                    <div class="mb-2">
+                        <small class="text-muted">Medium:</small>
+                        <div class="fw-bold">48 hours</div>
+                    </div>
+                    <div class="mb-0">
+                        <small class="text-muted">Low:</small>
+                        <div class="fw-bold">1 week</div>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Contact Info -->
+            <div class="card">
+                <div class="card-header">
+                    <h6 class="fw-bold mb-0">
+                        <i class="fas fa-info-circle me-2"></i>
+                        Need Immediate Help?
+                    </h6>
+                </div>
+                <div class="card-body">
+                    <p class="small text-muted mb-3">
+                        For urgent technical issues or immediate assistance:
+                    </p>
+                    <div class="d-flex align-items-center mb-2">
+                        <i class="fas fa-phone text-primary me-2"></i>
+                        <small>+27731464259</small>
+                    </div>
+                    <div class="d-flex align-items-center mb-2">
+                        <i class="fas fa-envelope text-primary me-2"></i>
+                        <small>danfordkiliba@gmail.com</small>
+                    </div>
+                    <div class="d-flex align-items-center mb-0">
+                        <i class="fas fa-comments text-primary me-2"></i>
+                        <small>Live Chat Available</small>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Previous Requests -->
+    {% if requests %}
+    <div class="row mt-5">
+        <div class="col-12">
+            <div class="card">
+                <div class="card-header">
+                    <h5 class="fw-bold mb-0">
+                        <i class="fas fa-history me-2"></i>
+                        Your Previous Requests
+                    </h5>
+                </div>
+                <div class="card-body">
+                    <div class="table-responsive">
+                        <table class="table table-hover">
+                            <thead>
+                                <tr>
+                                    <th>Subject</th>
+                                    <th>Category</th>
+                                    <th>Priority</th>
+                                    <th>Status</th>
+                                    <th>Created</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for request in requests %}
+                                <tr>
+                                    <td>
+                                        <div class="fw-bold">{{ request.subject }}</div>
+                                        <small class="text-muted">{{ request.description[:100] }}...</small>
+                                    </td>
+                                    <td>
+                                        <span class="badge bg-secondary">{{ request.category|title }}</span>
+                                    </td>
+                                    <td>
+                                        {% if request.priority == 'urgent' %}
+                                            <span class="badge bg-danger">Urgent</span>
+                                        {% elif request.priority == 'high' %}
+                                            <span class="badge bg-warning">High</span>
+                                        {% elif request.priority == 'medium' %}
+                                            <span class="badge bg-info">Medium</span>
+                                        {% else %}
+                                            <span class="badge bg-success">Low</span>
+                                        {% endif %}
+                                    </td>
+                                    <td>
+                                        {% if request.status == 'completed' %}
+                                            <span class="badge bg-success">Completed</span>
+                                        {% elif request.status == 'in_progress' %}
+                                            <span class="badge bg-primary">In Progress</span>
+                                        {% elif request.status == 'cancelled' %}
+                                            <span class="badge bg-secondary">Cancelled</span>
+                                        {% else %}
+                                            <span class="badge bg-warning">Pending</span>
+                                        {% endif %}
+                                    </td>
+                                    <td>
+                                        <small>{{ request.created_at.strftime('%b %d, %Y') }}</small>
+                                    </td>
+                                    <td>
+                                        <button class="btn btn-sm btn-outline-primary" 
+                                                onclick="viewRequest({{ request.id }})">
+                                            <i class="fas fa-eye"></i>
+                                        </button>
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+</div>
+
+<!-- Request Details Modal -->
+<div class="modal fade" id="requestModal" tabindex="-1">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Consultation Request Details</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body" id="requestModalBody">
+                <!-- Content will be loaded here -->
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+function viewRequest(requestId) {
+    // This would typically fetch request details from an API endpoint
+    // For now, we'll show a placeholder
+    document.getElementById('requestModalBody').innerHTML = `
+        <div class="text-center py-4">
+            <i class="fas fa-spinner fa-spin fa-2x text-primary mb-3"></i>
+            <p>Loading request details...</p>
+        </div>
+    `;
+    
+    const modal = new bootstrap.Modal(document.getElementById('requestModal'));
+    modal.show();
+    
+    // Simulate loading data
+    setTimeout(() => {
+        document.getElementById('requestModalBody').innerHTML = `
+            <div class="row">
+                <div class="col-md-6">
+                    <h6 class="fw-bold">Request Information</h6>
+                    <p><strong>Subject:</strong> Sample consultation request</p>
+                    <p><strong>Category:</strong> Technical Support</p>
+                    <p><strong>Priority:</strong> Medium</p>
+                    <p><strong>Status:</strong> Pending</p>
+                </div>
+                <div class="col-md-6">
+                    <h6 class="fw-bold">Timeline</h6>
+                    <p><strong>Created:</strong> Dec 15, 2024</p>
+                    <p><strong>Expected Response:</strong> Dec 17, 2024</p>
+                    <p><strong>Budget Range:</strong> $5,000 - $15,000</p>
+                </div>
+            </div>
+            <hr>
+            <h6 class="fw-bold">Description</h6>
+            <p>This is a sample consultation request description that would contain the actual details of what the user needs help with.</p>
+        `;
+    }, 1000);
+}
+</script>
+{% endblock %}

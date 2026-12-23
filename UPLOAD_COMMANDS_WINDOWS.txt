@@ -1,0 +1,34 @@
+=================================================================
+MANUAL UPLOAD COMMANDS FOR WINDOWS
+Server: 46.101.81.65
+=================================================================
+
+STEP 1: Open PowerShell
+Press Windows Key + X, then select "Windows PowerShell"
+
+STEP 2: Navigate to your project folder
+cd "C:\Users\KILIBA\OneDrive\Desktop\cursor\Geometallurgy101"
+
+STEP 3: Upload files (copy and paste each command)
+(You'll be asked for password - enter your server password)
+
+scp Geometallurgy101_enhanced.py root@46.101.81.65:/var/www/geometrixpro/
+
+scp templates\base.html root@46.101.81.65:/var/www/geometrixpro/templates/
+
+scp templates\dashboard.html root@46.101.81.65:/var/www/geometrixpro/templates/
+
+scp templates\index.html root@46.101.81.65:/var/www/geometrixpro/templates/
+
+scp templates\profile.html root@46.101.81.65:/var/www/geometrixpro/templates/
+
+scp templates\admin_dashboard.html root@46.101.81.65:/var/www/geometrixpro/templates/
+
+STEP 4: Restart services
+ssh root@46.101.81.65 "sudo systemctl restart geometrixpro && sudo systemctl restart streamlit-original && sudo systemctl restart streamlit-enhanced && sudo systemctl reload nginx"
+
+STEP 5: Done!
+Clear browser cache (Ctrl+Shift+Delete) and visit your website
+
+=================================================================
+

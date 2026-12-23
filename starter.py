@@ -1,0 +1,2 @@
+& ".\.venv\Scripts\python.exe" -m streamlit run .\Geometallurgy1011_enhanced.py --server.port 8501
+& "..\Geometallurgy101\.venv\Scripts\python.exe" -m streamlit run .\Geometallurgy1011_enhanced.py --server.port 8502

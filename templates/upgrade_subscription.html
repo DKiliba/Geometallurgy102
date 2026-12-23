@@ -1,0 +1,301 @@
+{% extends "base.html" %}
+
+{% block title %}Upgrade to Pro - DANALYTICA{% endblock %}
+
+{% block content %}
+<div class="container mt-4">
+    <div class="row">
+        <div class="col-md-8 mx-auto">
+            <div class="card">
+                <div class="card-header bg-primary text-white">
+                    <h3 class="mb-0">
+                        <i class="fas fa-crown me-2"></i>
+                        Upgrade to DANALYTICA
+                    </h3>
+                </div>
+                <div class="card-body">
+                    <!-- Trial Status -->
+                    {% if current_user.is_trial_active() %}
+                    <div class="alert alert-info">
+                        <h5>Your 7-Day Free Trial is Active</h5>
+                        <p>Trial expires on: {{ current_user.trial_expires_at.strftime('%B %d, %Y at %I:%M %p') }}</p>
+                        <p>Upgrade now to continue using all features after your trial ends!</p>
+                    </div>
+                    {% else %}
+                    <div class="alert alert-warning">
+                        <h5>Your Trial Has Expired</h5>
+                        <p>Upgrade to DANALYTICA to regain access to all features!</p>
+                    </div>
+                    {% endif %}
+
+                    <!-- Features Comparison -->
+                    <div class="row mb-4">
+                        <div class="col-md-6">
+                            <h5>Trial Features</h5>
+                            <ul class="list-group list-group-flush">
+                                {% for feature in trial_features %}
+                                <li class="list-group-item d-flex justify-content-between align-items-center">
+                                    {{ feature.replace('_', ' ').title() }}
+                                    <span class="badge bg-success">✓</span>
+                                </li>
+                                {% endfor %}
+                            </ul>
+                        </div>
+                        <div class="col-md-6">
+                            <h5>Pro Features</h5>
+                            <ul class="list-group list-group-flush">
+                                {% for feature in pro_features %}
+                                <li class="list-group-item d-flex justify-content-between align-items-center">
+                                    {{ feature.replace('_', ' ').title() }}
+                                    <span class="badge bg-primary">✓</span>
+                                </li>
+                                {% endfor %}
+                            </ul>
+                        </div>
+                    </div>
+
+                    <!-- Pricing Information -->
+                    <div class="alert alert-success">
+                        <h5>Pro Subscription - $49 USD/month or $500 USD/year</h5>
+                        <p>Get unlimited access to all features with automatic billing. Save $88 with annual plan!</p>
+                    </div>
+
+                    <!-- Online Card Payment -->
+                    <div class="row justify-content-center">
+                        <div class="col-md-8 mb-4">
+                            <div class="card border-success">
+                                <div class="card-header bg-success text-white text-center">
+                                    <h4 class="mb-0">
+                                        <i class="fas fa-credit-card me-2"></i>
+                                        Subscribe with Card Payment
+                                    </h4>
+                                    <p class="mb-0 mt-2">Secure monthly recurring subscription</p>
+                                </div>
+                                <div class="card-body">
+                                    <!-- Billing Period Selection -->
+                                    <div class="text-center mb-3">
+                                        <div class="btn-group" role="group" aria-label="Billing period">
+                                            <input type="radio" class="btn-check" name="sub-billing" id="sub-monthly" checked onclick="updateSubscriptionPricing('monthly')">
+                                            <label class="btn btn-outline-success" for="sub-monthly">Monthly - $49</label>
+                                            
+                                            <input type="radio" class="btn-check" name="sub-billing" id="sub-yearly" onclick="updateSubscriptionPricing('yearly')">
+                                            <label class="btn btn-outline-success" for="sub-yearly">Yearly - $500 <span class="badge bg-success ms-1">Save $88</span></label>
+                                        </div>
+                                    </div>
+                                    
+                                    <div class="text-center mb-4">
+                                        <h5 class="text-success" id="sub-price-display">Monthly Subscription - $49.00 USD</h5>
+                                        <p class="text-muted" id="sub-billing-note">Automatically renews every month</p>
+                                    </div>
+                                    
+                                    <!-- Supported Card Types -->
+                                    <div class="mb-4">
+                                        <h6 class="text-center mb-3">Supported Card Types</h6>
+                                        <div class="row text-center">
+                                            <div class="col-2">
+                                                <i class="fab fa-cc-visa fa-2x text-primary"></i>
+                                                <small class="d-block">Visa</small>
+                                            </div>
+                                            <div class="col-2">
+                                                <i class="fab fa-cc-mastercard fa-2x text-warning"></i>
+                                                <small class="d-block">Mastercard</small>
+                                            </div>
+                                            <div class="col-2">
+                                                <i class="fab fa-cc-amex fa-2x text-info"></i>
+                                                <small class="d-block">Amex</small>
+                                            </div>
+                                            <div class="col-2">
+                                                <i class="fas fa-credit-card fa-2x text-success"></i>
+                                                <small class="d-block">Verve</small>
+                                            </div>
+                                            <div class="col-2">
+                                                <i class="fas fa-credit-card fa-2x text-danger"></i>
+                                                <small class="d-block">Afrigo</small>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    
+                                    <div class="mb-3">
+                                        <label for="fw_currency" class="form-label">Payment Currency</label>
+                                        <select class="form-select" id="fw_currency" onchange="updateCurrencyDisplay()">
+                                            <option value="USD">USD - $49/mo or $500/yr</option>
+                                            <option value="TZS">TZS - 122,500/mo or 1,250,000/yr</option>
+                                            <option value="EUR">EUR - €44/mo or €450/yr</option>
+                                            <option value="GBP">GBP - £39/mo or £400/yr</option>
+                                            <option value="KES">KES - 7,350/mo or 75,000/yr</option>
+                                            <option value="NGN">NGN - 39,200/mo or 400,000/yr</option>
+                                        </select>
+                                    </div>
+                                    
+                                    <button type="button" class="btn btn-success btn-lg w-100" onclick="initiateFlutterwavePayment()">
+                                        <i class="fas fa-lock me-2"></i>
+                                        Subscribe with Card Payment
+                                    </button>
+                                    
+                                    <div class="mt-3 text-center">
+                                        <small class="text-muted">
+                                            <i class="fas fa-shield-alt me-1"></i>
+                                            Secured by Flutterwave • PCI DSS Compliant
+                                        </small>
+                                    </div>
+                                    
+                                    <div class="mt-3">
+                                        <div class="alert alert-info">
+                                            <h6><i class="fas fa-info-circle me-2"></i>Subscription Details</h6>
+                                            <ul class="mb-0 small">
+                                                <li>Monthly recurring payment</li>
+                                                <li>Cancel anytime from your account</li>
+                                                <li>Automatic renewal every month</li>
+                                                <li>Email notifications for all transactions</li>
+                                            </ul>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Exchange Rates -->
+                    <div class="card mb-3">
+                        <div class="card-header">
+                            <h6 class="mb-0">
+                                <i class="fas fa-exchange-alt me-2"></i>
+                                Exchange Rates (Approximate)
+                            </h6>
+                        </div>
+                        <div class="card-body">
+                            <div class="row">
+                                <div class="col-md-4">
+                                    <p><strong>USD:</strong> 1 USD = {{ exchange_rates.USD }} TZS</p>
+                                    <p><strong>EUR:</strong> 1 EUR = {{ exchange_rates.EUR }} TZS</p>
+                                </div>
+                                <div class="col-md-4">
+                                    <p><strong>GBP:</strong> 1 GBP = {{ exchange_rates.GBP }} TZS</p>
+                                    <p><strong>KES:</strong> 1 KES = {{ exchange_rates.KES }} TZS</p>
+                                </div>
+                                <div class="col-md-4">
+                                    <p><strong>NGN:</strong> 1 NGN = {{ exchange_rates.NGN }} TZS</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+        // Flutterwave recurring payment integration
+        function initiateFlutterwavePayment() {
+            const currency = document.getElementById('fw_currency').value;
+            const amount = getAmountForCurrency(currency);
+            
+            // Show loading state
+            const button = event.target;
+            const originalText = button.innerHTML;
+            button.innerHTML = '<i class="fas fa-spinner fa-spin me-2"></i>Setting up subscription...';
+            button.disabled = true;
+            
+            // Show confirmation for recurring payment
+            if (!confirm('This will set up a monthly recurring subscription. You can cancel anytime from your account. Continue?')) {
+                button.innerHTML = originalText;
+                button.disabled = false;
+                return;
+            }
+            
+            // Make API call to initiate recurring payment
+            fetch('/payment/flutterwave/initiate', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    amount: amount,
+                    currency: currency,
+                    recurring: true,
+                    subscription_type: currentSubBilling  // 'monthly' or 'yearly'
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    // Show success message
+                    alert('Redirecting to secure payment page...');
+                    // Redirect to Flutterwave payment page
+                    window.location.href = data.payment_url;
+                } else {
+                    // Show error
+                    alert('Error: ' + data.error);
+                    // Reset button
+                    button.innerHTML = originalText;
+                    button.disabled = false;
+                }
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                alert('An error occurred while setting up your subscription. Please try again.');
+                // Reset button
+                button.innerHTML = originalText;
+                button.disabled = false;
+            });
+        }
+
+// Subscription pricing data
+const subscriptionPricing = {
+    'USD': { monthly: 49.00, yearly: 500.00, symbol: '$' },
+    'TZS': { monthly: 122500, yearly: 1250000, symbol: '' },
+    'EUR': { monthly: 44.00, yearly: 450.00, symbol: '€' },
+    'GBP': { monthly: 39.00, yearly: 400.00, symbol: '£' },
+    'KES': { monthly: 7350, yearly: 75000, symbol: '' },
+    'NGN': { monthly: 39200, yearly: 400000, symbol: '' }
+};
+
+let currentSubBilling = 'monthly';
+
+function updateSubscriptionPricing(period) {
+    currentSubBilling = period;
+    updateCurrencyDisplay();
+}
+
+function updateCurrencyDisplay() {
+    const currency = document.getElementById('fw_currency').value;
+    const pricing = subscriptionPricing[currency];
+    const amount = currentSubBilling === 'monthly' ? pricing.monthly : pricing.yearly;
+    const symbol = pricing.symbol;
+    
+    // Update display
+    const priceDisplay = document.getElementById('sub-price-display');
+    const billingNote = document.getElementById('sub-billing-note');
+    
+    if (currentSubBilling === 'monthly') {
+        priceDisplay.textContent = `Monthly Subscription - ${symbol}${amount.toLocaleString()} ${currency}`;
+        billingNote.textContent = 'Automatically renews every month';
+    } else {
+        priceDisplay.textContent = `Annual Subscription - ${symbol}${amount.toLocaleString()} ${currency}`;
+        billingNote.textContent = 'Automatically renews every year - Save money!';
+    }
+}
+
+function getAmountForCurrency(currency) {
+    const pricing = subscriptionPricing[currency];
+    return currentSubBilling === 'monthly' ? pricing.monthly : pricing.yearly;
+}
+
+// Add some UI enhancements
+document.addEventListener('DOMContentLoaded', function() {
+    // Add click handlers for payment method selection
+    const paymentCards = document.querySelectorAll('.card');
+    paymentCards.forEach(card => {
+        card.addEventListener('mouseenter', function() {
+            this.style.transform = 'translateY(-2px)';
+            this.style.transition = 'transform 0.3s ease';
+        });
+        
+        card.addEventListener('mouseleave', function() {
+            this.style.transform = 'translateY(0)';
+        });
+    });
+});
+</script>
+{% endblock %}

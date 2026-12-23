@@ -1,0 +1,232 @@
+{% extends "base.html" %}
+
+{% block title %}Admin Dashboard - DANALYTICA{% endblock %}
+
+{% block content %}
+<div class="container mt-4">
+    <!-- Spacing between header and admin dashboard -->
+    <div class="row mb-5">
+        <div class="col-12">
+            <!-- Empty space to separate from navigation header -->
+        </div>
+    </div>
+    
+    <!-- Admin Header -->
+    <div class="row mb-4">
+        <div class="col-12">
+            <div class="card da-banner">
+                <div class="card-body p-3">
+                    <!-- Icon -->
+                    <div class="text-center mb-3">
+                        <div class="feature-icon d-inline-block" style="width: 50px; height: 50px; font-size: 1.5rem; background: rgba(255,255,255,0.2); border-radius: 15px; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(10px);">
+                            <i class="fas fa-shield-alt"></i>
+                        </div>
+                    </div>
+                    
+                    <!-- Title -->
+                    <div class="text-center mb-2">
+                        <h2 class="fw-bold" style="color: white; font-size: 1.8rem; margin-bottom: 0;">Admin Dashboard</h2>
+                    </div>
+                    
+                    <!-- Subtitle -->
+                    <div class="text-center mb-3">
+                        <p style="color: rgba(255,255,255,0.9); font-size: 0.95rem; margin-bottom: 0;">DANALYTICA - System Administration & Analytics</p>
+                    </div>
+                    
+                    <!-- Administrator Badge -->
+                    <div class="text-center mb-3">
+                        <span class="badge" style="background: rgba(255,255,255,0.2); color: white; padding: 0.4rem 0.8rem; border-radius: 15px; backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.3); font-size: 0.8rem;">
+                            <i class="fas fa-crown me-1"></i>Administrator
+                        </span>
+                    </div>
+                    
+                    <!-- Action Buttons -->
+                    <div class="text-center">
+                        <div class="row justify-content-center">
+                            <div class="col-auto mb-2">
+                                <form method="POST" action="{{ url_for('admin_check_subscriptions') }}" class="d-inline">
+                                    <button type="submit" class="btn btn-light btn-sm px-3 py-2" style="border-radius: 15px; min-width: 140px; font-size: 0.9rem;">
+                                        <i class="fas fa-sync-alt me-1"></i>Check Subscriptions
+                                    </button>
+                                </form>
+                            </div>
+                            <div class="col-auto mb-2">
+                                <a href="{{ url_for('dashboard') }}" class="btn btn-outline-light btn-sm px-3 py-2" style="border-radius: 15px; min-width: 120px; font-size: 0.9rem;">
+                                    <i class="fas fa-arrow-left me-1"></i>Back to Dashboard
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Statistics Cards -->
+    <div class="row mb-4">
+        <div class="col-md-3 mb-3">
+            <div class="metric-card blue animate-fade-in-up">
+                <div class="metric-icon">
+                    <i class="fas fa-users"></i>
+                </div>
+                <div class="metric-value">{{ stats.total_users }}</div>
+                <div class="metric-label">Total Users</div>
+            </div>
+        </div>
+        <div class="col-md-3 mb-3">
+            <div class="metric-card green animate-fade-in-up" style="animation-delay: 0.1s;">
+                <div class="metric-icon">
+                    <i class="fas fa-crown"></i>
+                </div>
+                <div class="metric-value">{{ stats.pro_users }}</div>
+                <div class="metric-label">Pro Subscriptions</div>
+            </div>
+        </div>
+        <div class="col-md-3 mb-3">
+            <div class="metric-card" style="background: linear-gradient(135deg, #f59e0b 0%, #fbbf24 100%); color: white; animation-delay: 0.2s;" class="animate-fade-in-up">
+                <div class="metric-icon">
+                    <i class="fas fa-clock"></i>
+                </div>
+                <div class="metric-value">{{ stats.trial_users }}</div>
+                <div class="metric-label">Trial Users</div>
+            </div>
+        </div>
+        <div class="col-md-3 mb-3">
+            <div class="metric-card purple animate-fade-in-up" style="animation-delay: 0.3s;">
+                <div class="metric-icon">
+                    <i class="fas fa-dollar-sign"></i>
+                </div>
+                <div class="metric-value">{{ stats.total_revenue }}</div>
+                <div class="metric-label">Total Revenue (TZS)</div>
+            </div>
+        </div>
+    </div>
+
+                    <!-- Recent Payments -->
+                    <div class="card mb-4">
+                        <div class="card-header">
+                            <h5 class="mb-0">
+                                <i class="fas fa-credit-card me-2"></i>
+                                Recent Payments
+                            </h5>
+                        </div>
+                        <div class="card-body">
+                            {% if recent_payments %}
+                                <div class="table-responsive">
+                                    <table class="table table-striped">
+                                        <thead>
+                                            <tr>
+                                                <th>Date</th>
+                                                <th>User</th>
+                                                <th>Transaction ID</th>
+                                                <th>Amount</th>
+                                                <th>Method</th>
+                                                <th>Status</th>
+                                                <th>Actions</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {% for payment in recent_payments %}
+                                                <tr>
+                                                    <td>{{ payment.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+                                                    <td>{{ payment.user.username }}</td>
+                                                    <td>{{ payment.transaction_id }}</td>
+                                                    <td>{{ payment.amount }} {{ payment.currency }}</td>
+                                                    <td>{{ payment.payment_method|title }}</td>
+                                                    <td>
+                                                        <span class="badge bg-{{ 'success' if payment.status == 'completed' else 'warning' if payment.status == 'pending' else 'danger' }}">
+                                                            {{ payment.status|title }}
+                                                        </span>
+                                                    </td>
+                                                    <td>
+                                                        {% if payment.status == 'pending' %}
+                                                            <form method="POST" action="{{ url_for('admin_confirm_payment', payment_id=payment.id) }}" style="display: inline;">
+                                                                <button type="submit" class="btn btn-success btn-sm">Confirm</button>
+                                                            </form>
+                                                        {% endif %}
+                                                    </td>
+                                                </tr>
+                                            {% endfor %}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            {% else %}
+                                <p>No recent payments found.</p>
+                            {% endif %}
+                        </div>
+                    </div>
+
+                    <!-- User Subscriptions -->
+                    <div class="card">
+                        <div class="card-header">
+                            <h5 class="mb-0">
+                                <i class="fas fa-users me-2"></i>
+                                User Subscriptions
+                            </h5>
+                        </div>
+                        <div class="card-body">
+                            {% if users %}
+                                <div class="table-responsive">
+                                    <table class="table table-striped">
+                                        <thead>
+                                            <tr>
+                                                <th>Username</th>
+                                                <th>Email</th>
+                                                <th>Subscription</th>
+                                                <th>Status</th>
+                                                <th>Expires</th>
+                                                <th>Actions</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {% for user in users %}
+                                                <tr>
+                                                    <td>{{ user.username }}</td>
+                                                    <td>{{ user.email }}</td>
+                                                    <td>
+                                                        <span class="badge bg-{{ 'success' if user.subscription_tier == 'pro' else 'warning' if user.is_trial_active() else 'secondary' }}">
+                                                            {{ user.subscription_tier|title }}
+                                                        </span>
+                                                    </td>
+                                                    <td>
+                                                        <span class="badge bg-{{ 'success' if user.payment_status == 'active' else 'warning' if user.payment_status == 'trial' else 'danger' }}">
+                                                            {{ user.payment_status|title }}
+                                                        </span>
+                                                    </td>
+                                                    <td>
+                                                        {% if user.subscription_expires %}
+                                                            {{ user.subscription_expires.strftime('%Y-%m-%d') }}
+                                                        {% elif user.trial_end %}
+                                                            {{ user.trial_end.strftime('%Y-%m-%d') }} (Trial)
+                                                        {% else %}
+                                                            N/A
+                                                        {% endif %}
+                                                    </td>
+                                                    <td>
+                                                        <button class="btn btn-info btn-sm" onclick="viewUserDetails({{ user.id }})">
+                                                            <i class="fas fa-eye"></i>
+                                                        </button>
+                                                    </td>
+                                                </tr>
+                                            {% endfor %}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            {% else %}
+                                <p>No users found.</p>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+function viewUserDetails(userId) {
+    // This would open a modal or redirect to user details page
+    alert('User details view would be implemented here for user ID: ' + userId);
+}
+</script>
+{% endblock %}

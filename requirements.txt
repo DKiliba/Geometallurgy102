@@ -1,0 +1,64 @@
+# ========================================
+# DANALYTICA - Dependencies
+# Advanced Data Analytics Platform
+# ========================================
+
+# Flask Web Framework
+Flask==2.3.3
+Flask-SQLAlchemy==3.0.5
+Flask-Login==0.6.3
+Flask-WTF==1.1.1
+Flask-Mail==0.9.1
+Flask-CORS==4.0.0
+Werkzeug==2.3.7
+
+# Task Queue & Caching
+celery==5.3.4
+redis==5.0.1
+
+# HTTP & API
+requests==2.31.0
+
+# Data Processing & Analysis
+pandas==2.1.1
+numpy==1.24.3
+openpyxl>=3.0.10
+pyarrow>=10.0.0
+
+# Machine Learning
+scikit-learn==1.3.0
+xgboost==2.0.0
+lightgbm==4.1.0
+catboost==1.2.2
+shap==0.43.0
+scikit-optimize==0.9.0
+imbalanced-learn==0.11.0
+
+# Statistics & Time Series
+statsmodels==0.14.0
+scipy==1.11.4
+
+# Visualization
+matplotlib==3.7.2
+seaborn==0.12.2
+plotly==5.17.0
+kaleido>=0.2.1
+
+# Streamlit App (Enhanced Version)
+streamlit==1.28.1
+
+# Security & Auth
+cryptography==41.0.7
+PyJWT==2.8.0
+
+# Utilities
+python-dotenv==1.0.0
+watchdog==3.0.0
+schedule==1.2.0
+sympy==1.12
+
+# AI Integration
+openai==1.3.0
+
+# Production Server
+gunicorn==21.2.0

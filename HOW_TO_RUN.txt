@@ -1,0 +1,17 @@
+DANALYTICA — Geometallurgy102
+Port 8502 (the other tool already uses 8501).
+
+This folder does not contain .venv. Use the environment from the working folder next to it.
+
+In PowerShell, from Geometallurgy102, run:
+
+  & "..\Geometallurgy101\.venv\Scripts\python.exe" -m streamlit run .\Geometallurgy1011_enhanced.py --server.port 8502
+
+Then open:
+
+  http://localhost:8502
+
+To make .\.venv\Scripts\python.exe work inside this folder, copy the working environment once:
+
+  Copy-Item -Recurse -Force "..\Geometallurgy101\.venv" ".\.venv"
+  & ".\.venv\Scripts\python.exe" -m streamlit run .\Geometallurgy1011_enhanced.py --server.port 8502

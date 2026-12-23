@@ -1,0 +1,24 @@
+# 🎤 DANALYTICA - AI Voice Assistant Requirements
+# Professional multilingual voice interface with OpenAI Whisper
+
+# Core Voice Recognition (Required)
+openai-whisper>=20230314
+sounddevice>=0.4.6
+soundfile>=0.12.1
+numpy>=1.24.0
+torch>=2.0.0
+
+# Text-to-Speech (Optional but recommended)
+pyttsx3>=2.90
+
+# Enhanced NLP (Optional - for advanced command understanding)
+openai>=1.0.0
+
+# Audio file format support
+librosa>=0.10.0
+
+# System dependencies notes:
+# Windows: No additional steps needed
+# Linux: sudo apt-get install portaudio19-dev python3-pyaudio ffmpeg
+# macOS: brew install portaudio ffmpeg
+

@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Streamlit Connection Test</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+        }
+        .container {
+            background: white;
+            color: #333;
+            padding: 30px;
+            border-radius: 15px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.3);
+        }
+        h1 {
+            color: #667eea;
+            text-align: center;
+        }
+        .test-button {
+            display: block;
+            width: 100%;
+            padding: 15px;
+            margin: 10px 0;
+            font-size: 16px;
+            font-weight: bold;
+            color: white;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+        .test-button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+        .status {
+            margin: 20px 0;
+            padding: 15px;
+            border-radius: 8px;
+            font-weight: bold;
+            text-align: center;
+        }
+        .success {
+            background: #10b981;
+            color: white;
+        }
+        .error {
+            background: #ef4444;
+            color: white;
+        }
+        .info {
+            background: #3b82f6;
+            color: white;
+        }
+        .url-list {
+            list-style: none;
+            padding: 0;
+        }
+        .url-list li {
+            margin: 10px 0;
+            padding: 10px;
+            background: #f3f4f6;
+            border-radius: 5px;
+        }
+        .url-list a {
+            color: #667eea;
+            text-decoration: none;
+            font-weight: bold;
+        }
+        .url-list a:hover {
+            text-decoration: underline;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🚀 Streamlit Connection Test</h1>
+        
+        <div id="status" class="status info">
+            Click a button below to test connection...
+        </div>
+        
+        <h3>Quick Access Links:</h3>
+        <ul class="url-list">
+            <li>
+                <a href="http://localhost:8501" target="_blank">
+                    📍 http://localhost:8501
+                </a>
+                (Click to open)
+            </li>
+            <li>
+                <a href="http://127.0.0.1:8501" target="_blank">
+                    📍 http://127.0.0.1:8501
+                </a>
+                (Alternative)
+            </li>
+        </ul>
+        
+        <h3>Connection Tests:</h3>
+        <button class="test-button" onclick="testConnection('http://localhost:8501')">
+            Test localhost:8501
+        </button>
+        <button class="test-button" onclick="testConnection('http://127.0.0.1:8501')">
+            Test 127.0.0.1:8501
+        </button>
+        
+        <h3>Troubleshooting:</h3>
+        <ul>
+            <li><strong>If connection fails:</strong>
+                <ul>
+                    <li>Make sure Streamlit is running in your terminal</li>
+                    <li>Check if port 8501 is blocked by firewall</li>
+                    <li>Try clearing browser cache (Ctrl+Shift+R)</li>
+                    <li>Try incognito mode (Ctrl+Shift+N)</li>
+                </ul>
+            </li>
+            <li><strong>If you see old version:</strong>
+                <ul>
+                    <li>Press Ctrl+Shift+R to hard refresh</li>
+                    <li>Or use incognito mode</li>
+                </ul>
+            </li>
+        </ul>
+    </div>
+    
+    <script>
+        async function testConnection(url) {
+            const statusDiv = document.getElementById('status');
+            statusDiv.className = 'status info';
+            statusDiv.textContent = `Testing connection to ${url}...`;
+            
+            try {
+                const response = await fetch(url, {
+                    mode: 'no-cors',
+                    cache: 'no-cache'
+                });
+                
+                // With no-cors, we can't read the response, but if it doesn't throw, server is reachable
+                statusDiv.className = 'status success';
+                statusDiv.innerHTML = `✅ SUCCESS! Server is reachable at ${url}<br><br>Click the link above to open it!`;
+            } catch (error) {
+                statusDiv.className = 'status error';
+                statusDiv.innerHTML = `❌ ERROR: Cannot reach ${url}<br><br>
+                    Make sure Streamlit is running in your terminal.<br>
+                    Error: ${error.message}`;
+            }
+        }
+        
+        // Auto-test on page load
+        window.onload = function() {
+            setTimeout(() => {
+                testConnection('http://localhost:8501');
+            }, 500);
+        };
+    </script>
+</body>
+</html>
+

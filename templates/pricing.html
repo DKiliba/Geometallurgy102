@@ -1,0 +1,442 @@
+{% extends "base.html" %}
+
+{% block title %}Pricing - DANALYTICA{% endblock %}
+
+{% block content %}
+<div class="container">
+    <!-- Header Section -->
+    <div class="text-center mb-5" style="margin-top: 3rem !important; padding-top: 2rem !important;">
+        <h1 class="display-4 fw-bold text-primary" style="margin-top: 2rem !important; padding-top: 1rem !important;">Choose Your Success Plan</h1>
+        <p class="lead text-muted">Designed to scale with your business. Start your data transformation journey today.</p>
+    </div>
+
+    <!-- Pricing Cards -->
+    <div class="row justify-content-center">
+        <!-- Professional Plan -->
+        <div class="col-lg-5 col-md-6 mb-4">
+            <div class="card h-100 shadow-lg border-0 position-relative">
+                <!-- Most Popular Badge -->
+                <div class="position-absolute top-0 start-50 translate-middle-x">
+                    <span class="badge bg-primary px-3 py-2 rounded-pill">Most Popular</span>
+                </div>
+                
+                <div class="card-body p-4">
+                    <div class="text-center mb-4">
+                        <h3 class="card-title fw-bold">Professional Plan</h3>
+                        <p class="text-muted">Advanced analytics for growing businesses and teams.</p>
+                        
+                        <!-- Billing Period Toggle -->
+                        <div class="btn-group mb-3" role="group" aria-label="Billing period">
+                            <input type="radio" class="btn-check" name="billing" id="monthly" checked onclick="switchBilling('monthly')">
+                            <label class="btn btn-outline-primary" for="monthly">Monthly</label>
+                            
+                            <input type="radio" class="btn-check" name="billing" id="yearly" onclick="switchBilling('yearly')">
+                            <label class="btn btn-outline-primary" for="yearly">Yearly <span class="badge bg-success ms-1">Save $88</span></label>
+                        </div>
+                        
+                        <!-- Pricing -->
+                        <div class="pricing-display mb-3">
+                            <span class="display-3 fw-bold text-primary" id="price-amount">$49</span>
+                            <span class="fs-5 text-muted" id="price-currency">USD</span>
+                            <div class="text-muted small" id="billing-info">Billed monthly</div>
+                            <div class="text-success small" id="yearly-savings" style="display:none;">
+                                <i class="fas fa-check-circle me-1"></i>You save $88 per year!
+                            </div>
+                        </div>
+                        
+                        <!-- Currency Options -->
+                        <div class="mb-3">
+                            <select class="form-select" id="currency-selector" onchange="updatePricing()">
+                                <option value="USD">USD - $49.00/mo or $500/yr</option>
+                                <option value="TZS">TZS - 122,500/mo or 1,250,000/yr</option>
+                                <option value="EUR">EUR - €44/mo or €450/yr</option>
+                                <option value="GBP">GBP - £39/mo or £400/yr</option>
+                                <option value="KES">KES - 7,350/mo or 75,000/yr</option>
+                                <option value="NGN">NGN - 39,200/mo or 400,000/yr</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- Features -->
+                    <div class="features-list">
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>Up to 100GB data processing</span>
+                        </div>
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>Custom team collaboration</span>
+                        </div>
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>Advanced ML models</span>
+                        </div>
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>Real-time analytics</span>
+                        </div>
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>Priority email & chat support</span>
+                        </div>
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>API access (50K calls/month)</span>
+                        </div>
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>Custom dashboards</span>
+                        </div>
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>Advanced data connectors</span>
+                        </div>
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>White-label options</span>
+                        </div>
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>SSO integration</span>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="card-footer bg-transparent border-0 p-4">
+                    {% if current_user.is_authenticated %}
+                        <a href="{{ url_for('upgrade_subscription') }}" class="btn btn-primary btn-lg w-100">
+                            <i class="fas fa-rocket me-2"></i>Upgrade Now
+                        </a>
+                    {% else %}
+                        <a href="{{ url_for('register') }}" class="btn btn-primary btn-lg w-100">
+                            <i class="fas fa-rocket me-2"></i>Start Free Trial
+                        </a>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+
+        <!-- Enterprise Plan -->
+        <div class="col-lg-5 col-md-6 mb-4">
+            <div class="card h-100 shadow-lg border-0">
+                <div class="card-body p-4">
+                    <div class="text-center mb-4">
+                        <div class="mb-3">
+                            <i class="fas fa-building fa-2x text-primary"></i>
+                        </div>
+                        <h3 class="card-title fw-bold">Enterprise Plan</h3>
+                        <p class="text-muted">Complete solution for large organizations with enterprise needs.</p>
+                        
+                        <!-- Pricing -->
+                        <div class="pricing-display mb-3">
+                            <span class="display-4 fw-bold text-primary">Custom</span>
+                            <div class="text-muted small">pricing</div>
+                        </div>
+                    </div>
+
+                    <!-- Features -->
+                    <div class="features-list">
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>Unlimited data processing</span>
+                        </div>
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>Unlimited team members</span>
+                        </div>
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>Custom ML models</span>
+                        </div>
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>Dedicated infrastructure</span>
+                        </div>
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>24/7 phone & email support</span>
+                        </div>
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>Unlimited API calls</span>
+                        </div>
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>Custom integrations</span>
+                        </div>
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>Advanced security & compliance</span>
+                        </div>
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>Dedicated account manager</span>
+                        </div>
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>On-premises deployment</span>
+                        </div>
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>Training & certification</span>
+                        </div>
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-check-circle text-success me-3"></i>
+                            <span>SLA guarantee (99.99%)</span>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="card-footer bg-transparent border-0 p-4">
+                    <button class="btn btn-outline-primary btn-lg w-100" onclick="contactSales()">
+                        <i class="fas fa-phone me-2"></i>Contact Sales
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Additional Information -->
+    <div class="row justify-content-center mt-5">
+        <div class="col-lg-8">
+            <div class="card">
+                <div class="card-body text-center">
+                    <h4 class="card-title">Why Choose DANALYTICA?</h4>
+                    <div class="row mt-4">
+                        <div class="col-md-4">
+                            <i class="fas fa-shield-alt fa-3x text-primary mb-3"></i>
+                            <h5>Secure & Reliable</h5>
+                            <p class="text-muted">Enterprise-grade security with 99.99% uptime guarantee</p>
+                        </div>
+                        <div class="col-md-4">
+                            <i class="fas fa-chart-line fa-3x text-primary mb-3"></i>
+                            <h5>Advanced Analytics</h5>
+                            <p class="text-muted">Powerful ML models and real-time data processing</p>
+                        </div>
+                        <div class="col-md-4">
+                            <i class="fas fa-headset fa-3x text-primary mb-3"></i>
+                            <h5>24/7 Support</h5>
+                            <p class="text-muted">Dedicated support team to help you succeed</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- FAQ Section -->
+    <div class="row justify-content-center mt-5">
+        <div class="col-lg-8">
+            <h3 class="text-center mb-4">Frequently Asked Questions</h3>
+            <div class="accordion" id="faqAccordion">
+                <div class="accordion-item">
+                    <h2 class="accordion-header" id="faq1">
+                        <button class="accordion-button" type="button" data-bs-toggle="collapse" data-bs-target="#collapse1" aria-expanded="true" aria-controls="collapse1">
+                            What's included in the free trial?
+                        </button>
+                    </h2>
+                    <div id="collapse1" class="accordion-collapse collapse show" aria-labelledby="faq1" data-bs-parent="#faqAccordion">
+                        <div class="accordion-body">
+                            The free trial includes access to basic features for 7 days, including data upload, basic analytics, and standard support.
+                        </div>
+                    </div>
+                </div>
+                <div class="accordion-item">
+                    <h2 class="accordion-header" id="faq2">
+                        <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#collapse2" aria-expanded="false" aria-controls="collapse2">
+                            Can I cancel my subscription anytime?
+                        </button>
+                    </h2>
+                    <div id="collapse2" class="accordion-collapse collapse" aria-labelledby="faq2" data-bs-parent="#faqAccordion">
+                        <div class="accordion-body">
+                            Yes, you can cancel your subscription at any time from your account settings. You'll continue to have access until the end of your billing period.
+                        </div>
+                    </div>
+                </div>
+                <div class="accordion-item">
+                    <h2 class="accordion-header" id="faq3">
+                        <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#collapse3" aria-expanded="false" aria-controls="collapse3">
+                            What payment methods do you accept?
+                        </button>
+                    </h2>
+                    <div id="collapse3" class="accordion-collapse collapse" aria-labelledby="faq3" data-bs-parent="#faqAccordion">
+                        <div class="accordion-body">
+                            We accept all major credit cards including Visa, Mastercard, American Express, Verve, and Afrigo. All payments are processed securely through Flutterwave.
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<style>
+/* Ensure proper spacing from navbar */
+.container {
+    margin-top: 2rem !important;
+    padding-top: 2rem !important;
+}
+
+/* Header section spacing */
+.text-center h1 {
+    margin-top: 4rem !important;
+    padding-top: 3rem !important;
+    margin-bottom: 2rem !important;
+    line-height: 1.2 !important;
+    padding-bottom: 1rem !important;
+}
+
+/* Ensure navbar doesn't overlap - account for fixed navbar */
+body {
+    padding-top: 100px !important;
+}
+
+/* Add extra space for the header */
+.text-center {
+    margin-top: 2rem !important;
+    padding-top: 2rem !important;
+}
+
+.pricing-display {
+    background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%);
+    border-radius: 15px;
+    padding: 2rem;
+    margin: 1rem 0;
+}
+
+.features-list {
+    max-height: 400px;
+    overflow-y: auto;
+}
+
+.card {
+    transition: transform 0.3s ease, box-shadow 0.3s ease;
+}
+
+.card:hover {
+    transform: translateY(-5px);
+    box-shadow: 0 10px 25px rgba(0,0,0,0.1) !important;
+}
+
+.badge {
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.btn-lg {
+    padding: 0.75rem 2rem;
+    font-size: 1.1rem;
+    font-weight: 600;
+}
+
+/* Ensure proper viewport spacing */
+@media (max-width: 768px) {
+    body {
+        padding-top: 80px !important;
+    }
+    
+    .container {
+        margin-top: 1rem !important;
+        padding-top: 1rem !important;
+    }
+    
+    .text-center h1 {
+        margin-top: 1.5rem !important;
+        padding-top: 1rem !important;
+    }
+}
+</style>
+
+<script>
+// Pricing data - Monthly and Yearly
+const pricingData = {
+    'USD': { 
+        monthly: { amount: 49.00, symbol: '$', display: '$49' },
+        yearly: { amount: 500.00, symbol: '$', display: '$500' }
+    },
+    'TZS': { 
+        monthly: { amount: 122500, symbol: '', display: '122,500 TZS' },
+        yearly: { amount: 1250000, symbol: '', display: '1,250,000 TZS' }
+    },
+    'EUR': { 
+        monthly: { amount: 44.00, symbol: '€', display: '€44' },
+        yearly: { amount: 450.00, symbol: '€', display: '€450' }
+    },
+    'GBP': { 
+        monthly: { amount: 39.00, symbol: '£', display: '£39' },
+        yearly: { amount: 400.00, symbol: '£', display: '£400' }
+    },
+    'KES': { 
+        monthly: { amount: 7350, symbol: '', display: '7,350 KES' },
+        yearly: { amount: 75000, symbol: '', display: '75,000 KES' }
+    },
+    'NGN': { 
+        monthly: { amount: 39200, symbol: '', display: '39,200 NGN' },
+        yearly: { amount: 400000, symbol: '', display: '400,000 NGN' }
+    }
+};
+
+let currentBilling = 'monthly';
+
+function switchBilling(period) {
+    currentBilling = period;
+    updatePricing();
+    
+    // Show/hide savings message
+    const savingsElement = document.getElementById('yearly-savings');
+    if (period === 'yearly') {
+        savingsElement.style.display = 'block';
+    } else {
+        savingsElement.style.display = 'none';
+    }
+}
+
+function updatePricing() {
+    const currency = document.getElementById('currency-selector').value;
+    const pricing = pricingData[currency][currentBilling];
+    
+    // Update the pricing display
+    const priceElement = document.getElementById('price-amount');
+    const currencyElement = document.getElementById('price-currency');
+    const billingInfo = document.getElementById('billing-info');
+    
+    // Update price
+    if (currency === 'USD') {
+        priceElement.textContent = pricing.symbol + (currentBilling === 'monthly' ? '49' : '500');
+        currencyElement.textContent = 'USD';
+    } else {
+        priceElement.textContent = pricing.display;
+        currencyElement.textContent = '';
+    }
+    
+    // Update billing info
+    if (currentBilling === 'monthly') {
+        billingInfo.textContent = 'Billed monthly';
+    } else {
+        billingInfo.textContent = 'Billed annually';
+    }
+}
+
+function contactSales() {
+    // Redirect to contact page or show contact modal
+    alert('Contact us at danfordkiliba@gmail.com');
+}
+
+// Initialize pricing on page load
+document.addEventListener('DOMContentLoaded', function() {
+    updatePricing();
+    
+    // Add hover effects to cards
+    const cards = document.querySelectorAll('.card');
+    cards.forEach(card => {
+        card.addEventListener('mouseenter', function() {
+            this.style.transform = 'translateY(-5px)';
+        });
+        
+        card.addEventListener('mouseleave', function() {
+            this.style.transform = 'translateY(0)';
+        });
+    });
+});
+</script>
+{% endblock %}

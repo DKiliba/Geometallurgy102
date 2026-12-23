@@ -1,0 +1,90 @@
+"""Model monitoring and drift detection."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import pandas as pd
+from scipy import stats
+
+
+def population_stability_index(expected: pd.Series, actual: pd.Series, n_bins: int = 10) -> float:
+    """PSI for drift detection."""
+    exp = expected.dropna()
+    act = actual.dropna()
+    if len(exp) < n_bins or len(act) < n_bins:
+        return np.nan
+
+    bins = np.linspace(min(exp.min(), act.min()), max(exp.max(), act.max()), n_bins + 1)
+    exp_hist, _ = np.histogram(exp, bins=bins)
+    act_hist, _ = np.histogram(act, bins=bins)
+
+    exp_pct = exp_hist / max(exp_hist.sum(), 1)
+    act_pct = act_hist / max(act_hist.sum(), 1)
+    exp_pct = np.clip(exp_pct, 0.0001, None)
+    act_pct = np.clip(act_pct, 0.0001, None)
+    psi = np.sum((act_pct - exp_pct) * np.log(act_pct / exp_pct))
+    return round(float(psi), 4)
+
+
+def ks_drift_test(reference: pd.Series, current: pd.Series) -> dict[str, Any]:
+    stat, p_value = stats.ks_2samp(reference.dropna(), current.dropna())
+    return {
+        "ks_statistic": round(float(stat), 4),
+        "p_value": round(float(p_value), 6),
+        "drift_detected": p_value < 0.05,
+    }
+
+
+def feature_drift_report(
+    reference_df: pd.DataFrame,
+    current_df: pd.DataFrame,
+    columns: list[str] | None = None,
+) -> pd.DataFrame:
+    """PSI + KS drift report per feature."""
+    cols = columns or [c for c in reference_df.columns if c in current_df.columns]
+    rows = []
+    for col in cols:
+        if not pd.api.types.is_numeric_dtype(reference_df[col]):
+            continue
+        ref = reference_df[col]
+        cur = current_df[col]
+        psi = population_stability_index(ref, cur)
+        ks = ks_drift_test(ref, cur)
+        severity = "stable"
+        if psi and psi > 0.25:
+            severity = "high"
+        elif psi and psi > 0.1:
+            severity = "moderate"
+        rows.append({
+            "feature": col,
+            "psi": psi,
+            "ks_statistic": ks["ks_statistic"],
+            "ks_p_value": ks["p_value"],
+            "drift_detected": ks["drift_detected"] or (psi and psi > 0.1),
+            "severity": severity,
+            "ref_mean": round(float(ref.mean()), 4),
+            "cur_mean": round(float(cur.mean()), 4),
+        })
+    return pd.DataFrame(rows)
+
+
+def model_performance_decay(
+    reference_metrics: dict[str, float],
+    current_metrics: dict[str, float],
+    threshold_pct: float = 10.0,
+) -> dict[str, Any]:
+    """Compare reference vs current model metrics."""
+    alerts = []
+    for key in reference_metrics:
+        if key not in current_metrics:
+            continue
+        ref = reference_metrics[key]
+        cur = current_metrics[key]
+        if ref == 0:
+            continue
+        change_pct = (cur - ref) / abs(ref) * 100
+        if change_pct < -threshold_pct:
+            alerts.append({"metric": key, "reference": ref, "current": cur, "change_pct": round(change_pct, 2)})
+    return {"alerts": alerts, "retrain_recommended": len(alerts) > 0}

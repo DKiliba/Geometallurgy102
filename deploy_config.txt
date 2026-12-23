@@ -1,0 +1,71 @@
+===========================================
+DANALYTICA - Deployment Configuration
+===========================================
+
+Edit the values in deploy_to_server.bat or deploy_with_winscp.bat:
+
+SERVER_HOST=your-server-ip-or-domain.com
+SERVER_USER=your-username
+SERVER_PASSWORD=your-password
+SERVER_PATH=/path/to/your/app
+
+===========================================
+DEPLOYMENT METHODS
+===========================================
+
+1. deploy_quick.bat
+   - For local deployment/testing
+   - Backs up files locally
+   - Stops and restarts Flask app
+   - No server upload needed
+
+2. deploy_to_server.bat
+   - Supports multiple methods: FTP, SFTP, SCP
+   - Set DEPLOY_METHOD variable:
+     * "ftp" - Use FTP
+     * "sftp" - Use SFTP
+     * "scp" - Use SCP (requires OpenSSH)
+     * "local" - Local deployment only
+
+3. deploy_with_winscp.bat
+   - Uses WinSCP for file transfer
+   - Requires WinSCP installed
+   - Automatically backs up old files on server
+   - Sets file permissions
+
+===========================================
+QUICK START
+===========================================
+
+For Local Testing:
+  - Run: deploy_quick.bat
+
+For Server Deployment:
+  1. Edit configuration in deploy_to_server.bat
+  2. Choose deployment method (scp recommended)
+  3. Run: deploy_to_server.bat
+
+For WinSCP Deployment:
+  1. Install WinSCP from https://winscp.net
+  2. Edit configuration in deploy_with_winscp.bat
+  3. Run: deploy_with_winscp.bat
+
+===========================================
+TROUBLESHOOTING
+===========================================
+
+SCP not found:
+  - Install OpenSSH: Settings > Apps > Optional Features > OpenSSH Client
+  - Or use WinSCP method instead
+
+FTP/SFTP connection failed:
+  - Check server credentials
+  - Verify server is accessible
+  - Check firewall settings
+
+Permission denied:
+  - Ensure user has write permissions on server
+  - Check file permissions on server
+
+===========================================
+

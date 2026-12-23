@@ -1,0 +1,40 @@
+# DANALYTICA - Domain Configuration
+# Generated on 2025-09-28 15:20:50
+
+# ===========================================
+# DOMAIN CONFIGURATION
+# ===========================================
+# Replace with your actual domain
+DOMAIN_NAME=localhost
+SITE_URL=https://localhost
+
+# ===========================================
+# EMAIL CONFIGURATION  
+# ===========================================
+# Professional email addresses
+SUPPORT_EMAIL=support@localhost
+ADMIN_EMAIL=admin@localhost
+BUSINESS_EMAIL=payments@localhost
+NO_REPLY_EMAIL=noreply@localhost
+
+# ===========================================
+# DNS CONFIGURATION
+# ===========================================
+# DNS records to set up:
+# A Record: @ -> YOUR_SERVER_IP
+# CNAME: www -> localhost
+# MX Record: @ -> mail.localhost (priority 10)
+
+# ===========================================
+# SSL CONFIGURATION
+# ===========================================
+# SSL Certificate: Let's Encrypt (Free)
+# Auto-renewal: Enabled
+# HTTPS Redirect: Enabled
+
+# ===========================================
+# PRODUCTION SETTINGS
+# ===========================================
+FLASK_ENV=production
+FLASK_DEBUG=False
+SESSION_COOKIE_SECURE=True

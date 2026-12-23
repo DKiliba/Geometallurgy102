@@ -1,0 +1,118 @@
+============================================================
+QUICK FIX - Run these commands in PowerShell
+============================================================
+
+STEP 1: Upload the fixed app.py
+------------------------------------------------------------
+scp app.py root@46.101.81.65:/var/www/geometrixpro/app.py
+
+(Enter password when prompted)
+
+
+STEP 2: Restart Flask on server
+------------------------------------------------------------
+ssh root@46.101.81.65
+
+(Enter password, then run on server:)
+
+systemctl restart geometrixpro
+exit
+
+
+STEP 3: Test in browser
+------------------------------------------------------------
+1. Go to: https://localhost:5000
+2. Login: admin / AdminPass123!
+3. Click "Launch Enhanced Tool"
+4. Should open localhost:8501 in NEW TAB
+
+
+============================================================
+ALTERNATIVE: If password prompt is annoying
+============================================================
+
+You can create the file directly on the server:
+
+ssh root@46.101.81.65
+
+Then run this ENTIRE block on the server:
+
+cd /var/www/geometrixpro
+cp app.py app.py.backup
+
+# Create new launch_tool function
+cat > /tmp/launch_tool_fix.py << 'EOF'
+# This is the fixed launch_tool function
+@app.route('/launch_tool')
+@login_required
+def launch_tool():
+    """Launch the Streamlit tool in a new process"""
+    try:
+        print(f"Launching tool for user: {current_user.username}")
+        is_windows = os.name == 'nt'
+        
+        if is_windows:
+            # LOCALHOST
+            os.system("taskkill /f /im streamlit.exe 2>nul")
+            time.sleep(2)
+            app_dir = os.path.dirname(os.path.abspath(__file__))
+            streamlit_file = os.path.join(app_dir, "Geometallurgy101.py")
+            if not os.path.exists(streamlit_file):
+                flash('Error: Geometallurgy101.py file not found!', 'error')
+                return redirect(url_for('dashboard'))
+            
+            process = subprocess.Popen(
+                ["python", "-m", "streamlit", "run", "Geometallurgy101.py", "--server.port", "8501", "--server.headless", "true"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=app_dir,
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0
+            )
+            time.sleep(5)
+            
+            if process.poll() is None:
+                return """
+                <!DOCTYPE html>
+                <html>
+                <head><title>Launching Tool...</title>
+                <script>
+                    window.open('http://localhost:8501', '_blank');
+                    setTimeout(function() { window.location.href = '/dashboard'; }, 500);
+                </script>
+                </head>
+                <body><p>Opening DANALYTICA Tool in a new tab...</p></body>
+                </html>
+                """
+            else:
+                stdout, stderr = process.communicate()
+                error_msg = stderr.decode() if stderr else "Unknown error"
+                flash(f'Error launching tool: {error_msg}', 'error')
+                return redirect(url_for('dashboard'))
+        else:
+            # PRODUCTION
+            return """
+            <!DOCTYPE html>
+            <html>
+            <head><title>Launching Tool...</title>
+            <script>
+                window.open('https://localhost:8501', '_blank');
+                setTimeout(function() { window.location.href = '/dashboard'; }, 500);
+            </script>
+            </head>
+            <body style="font-family: Arial, sans-serif; text-align: center; padding: 50px;">
+                <h2>🚀 Opening DANALYTICA Tool...</h2>
+                <p>The tool will open in a new tab.</p>
+                <p>If the tool doesn't open, <a href="https://localhost:8501" target="_blank">click here</a>.</p>
+            </body>
+            </html>
+            """
+    except Exception as e:
+        flash(f'Error launching tool: {str(e)}', 'error')
+        return redirect(url_for('dashboard'))
+EOF
+
+# Now manually edit app.py and replace the launch_tool function
+# OR just upload the new app.py from Windows
+
+systemctl restart geometrixpro
+
+============================================================
+

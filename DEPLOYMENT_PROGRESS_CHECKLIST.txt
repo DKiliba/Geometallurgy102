@@ -1,0 +1,297 @@
+╔══════════════════════════════════════════════════════════════════════════╗
+║                                                                          ║
+║     🔋 DANALYTICA - Manual Deployment Progress Checklist             ║
+║                                                                          ║
+║     Check off each step as you complete it!                              ║
+║                                                                          ║
+╚══════════════════════════════════════════════════════════════════════════╝
+
+
+═══════════════════════════════════════════════════════════════════════════
+STEP 1: UPLOAD FILES TO SERVER
+═══════════════════════════════════════════════════════════════════════════
+
+☐ Opened PowerShell
+☐ Navigated to project: cd C:\Users\KILIBA\OneDrive\Desktop\cursor\Geometallurgy101
+
+Upload files (one at a time, wait for 100%):
+
+☐ File 1: Geometallurgy101_enhanced.py uploaded (100%) ✅
+☐ File 2: app.py uploaded (100%) ✅
+☐ File 3: config.py uploaded (100%) ✅
+☐ File 4: templates\dashboard.html uploaded (100%) ✅
+☐ File 5: nginx_production_complete.conf uploaded (100%) ✅
+☐ File 6: .streamlit\config_production.toml uploaded (100%) ✅
+☐ File 7: deploy_production.sh uploaded (100%) ✅
+
+☐ ALL FILES UPLOADED SUCCESSFULLY! → Tell assistant to proceed to Step 2
+
+
+═══════════════════════════════════════════════════════════════════════════
+STEP 2: CONNECT TO SERVER
+═══════════════════════════════════════════════════════════════════════════
+
+☐ Run: ssh root@46.101.81.65
+☐ Entered password
+☐ Connected successfully (see command prompt: root@...)
+
+☐ CONNECTED! → Tell assistant to proceed to Step 3
+
+
+═══════════════════════════════════════════════════════════════════════════
+STEP 3: NAVIGATE TO PROJECT & CREATE BACKUP
+═══════════════════════════════════════════════════════════════════════════
+
+☐ Run: cd /var/www/geometrixpro
+☐ Run: pwd (verify output: /var/www/geometrixpro)
+☐ Run: ls -lh (see files listed)
+
+Create backup:
+☐ Run: BACKUP_DIR="backup_$(date +%Y%m%d_%H%M%S)"
+☐ Run: mkdir -p $BACKUP_DIR
+☐ Run: cp Geometallurgy101_enhanced.py $BACKUP_DIR/ 2>/dev/null || true
+☐ Run: cp app.py $BACKUP_DIR/ 2>/dev/null || true
+☐ Run: cp config.py $BACKUP_DIR/ 2>/dev/null || true
+☐ Run: cp templates/dashboard.html $BACKUP_DIR/ 2>/dev/null || true
+☐ Run: ls -lh $BACKUP_DIR/ (verify backup created)
+
+☐ BACKUP CREATED! → Tell assistant to proceed to Step 4
+
+
+═══════════════════════════════════════════════════════════════════════════
+STEP 4: VERIFY PYTHON SYNTAX
+═══════════════════════════════════════════════════════════════════════════
+
+☐ Run: python3 -m py_compile Geometallurgy101_enhanced.py
+☐ No output = SUCCESS ✅
+☐ Run: echo "Syntax check: $?"
+☐ Output shows: Syntax check: 0 ✅
+
+☐ SYNTAX VERIFIED! → Tell assistant to proceed to Step 5
+
+
+═══════════════════════════════════════════════════════════════════════════
+STEP 5: UPDATE NGINX CONFIGURATION
+═══════════════════════════════════════════════════════════════════════════
+
+☐ Run: sudo cp /tmp/nginx_production_complete.conf /etc/nginx/sites-available/geometrixpro
+☐ Run: sudo nginx -t
+☐ Output shows: "syntax is ok" and "test is successful" ✅
+☐ Run: sudo ln -sf /etc/nginx/sites-available/geometrixpro /etc/nginx/sites-enabled/
+
+☐ NGINX CONFIGURED! → Tell assistant to proceed to Step 6
+
+
+═══════════════════════════════════════════════════════════════════════════
+STEP 6: CREATE SYSTEMD SERVICES
+═══════════════════════════════════════════════════════════════════════════
+
+Create 3 service files (commands will be provided by assistant):
+
+☐ Created: streamlit-original.service (Port 8501)
+☐ Created: streamlit-enhanced.service (Port 8502) ⚡
+☐ Created: geometrixpro.service (Flask)
+
+☐ SERVICES CREATED! → Tell assistant to proceed to Step 7
+
+
+═══════════════════════════════════════════════════════════════════════════
+STEP 7: SET PERMISSIONS
+═══════════════════════════════════════════════════════════════════════════
+
+☐ Run: sudo chown -R www-data:www-data /var/www/geometrixpro
+☐ Run: sudo chmod -R 755 /var/www/geometrixpro
+
+☐ PERMISSIONS SET! → Tell assistant to proceed to Step 8
+
+
+═══════════════════════════════════════════════════════════════════════════
+STEP 8: ENABLE AND START SERVICES
+═══════════════════════════════════════════════════════════════════════════
+
+☐ Run: sudo systemctl daemon-reload
+☐ Run: sudo systemctl enable streamlit-original
+☐ Run: sudo systemctl enable streamlit-enhanced
+☐ Run: sudo systemctl enable geometrixpro
+☐ Run: sudo systemctl enable nginx
+
+Start services:
+☐ Run: sudo systemctl start streamlit-original
+☐ Run: sudo systemctl start streamlit-enhanced
+☐ Run: sudo systemctl start geometrixpro
+☐ Run: sudo systemctl reload nginx
+
+☐ ALL SERVICES STARTED! → Tell assistant to proceed to Step 9
+
+
+═══════════════════════════════════════════════════════════════════════════
+STEP 9: VERIFY SERVICES RUNNING
+═══════════════════════════════════════════════════════════════════════════
+
+Check each service (look for "Active: active (running)" in green):
+
+☐ Run: sudo systemctl status streamlit-original --no-pager
+   ☐ Shows: Active: active (running) ✅
+
+☐ Run: sudo systemctl status streamlit-enhanced --no-pager
+   ☐ Shows: Active: active (running) ✅
+
+☐ Run: sudo systemctl status geometrixpro --no-pager
+   ☐ Shows: Active: active (running) ✅
+
+☐ Run: sudo systemctl status nginx --no-pager
+   ☐ Shows: Active: active (running) ✅
+
+☐ ALL SERVICES RUNNING! → Tell assistant to proceed to Step 10
+
+
+═══════════════════════════════════════════════════════════════════════════
+STEP 10: TEST LOCAL CONNECTIVITY
+═══════════════════════════════════════════════════════════════════════════
+
+Test each service on localhost (should return 200 or 302):
+
+☐ Run: curl -I http://localhost:5000
+   ☐ Shows: HTTP/1.1 200 OK or 302 ✅
+
+☐ Run: curl -I http://localhost:8501
+   ☐ Shows: HTTP/1.1 200 OK ✅
+
+☐ Run: curl -I http://localhost:8502
+   ☐ Shows: HTTP/1.1 200 OK ✅
+
+☐ ALL SERVICES RESPONDING! → Tell assistant to proceed to Step 11
+
+
+═══════════════════════════════════════════════════════════════════════════
+STEP 11: GET SSL CERTIFICATE (For Enhanced Subdomain)
+═══════════════════════════════════════════════════════════════════════════
+
+☐ Run: sudo certbot certificates | grep enhanced
+   ☐ If found → SKIP to Step 12 ✅
+   ☐ If NOT found → Continue below
+
+Obtain SSL certificate:
+☐ Run: sudo certbot --nginx -d enhanced.localhost
+
+Follow prompts:
+☐ Enter email: admin@localhost
+☐ Agree to terms: Y
+☐ Share email with EFF: Y or N (your choice)
+☐ Redirect HTTP to HTTPS: 2 (Yes)
+
+☐ Certificate obtained successfully! ✅
+☐ Run: sudo certbot certificates (verify all 3 certs exist)
+
+☐ SSL CONFIGURED! → Tell assistant to proceed to Step 12
+
+
+═══════════════════════════════════════════════════════════════════════════
+STEP 12: TEST PRODUCTION URLS (In Browser)
+═══════════════════════════════════════════════════════════════════════════
+
+Open your web browser and test each URL:
+
+☐ Test: https://localhost:5000
+   ☐ Loads without errors ✅
+   ☐ HTTPS padlock visible ✅
+   ☐ Can login ✅
+
+☐ Test: https://localhost:8501
+   ☐ Loads without errors ✅
+   ☐ HTTPS padlock visible ✅
+   ☐ Streamlit tool displays ✅
+
+☐ Test: https://enhanced.localhost ⚡
+   ☐ Loads without errors ✅
+   ☐ HTTPS padlock visible ✅
+   ☐ Streamlit enhanced tool displays ✅
+   ☐ Mobile-responsive (test on phone) ✅
+
+☐ ALL URLS WORKING! → Tell assistant to proceed to Step 13
+
+
+═══════════════════════════════════════════════════════════════════════════
+STEP 13: TEST FROM DASHBOARD
+═══════════════════════════════════════════════════════════════════════════
+
+☐ Login at: https://localhost:5000
+☐ Dashboard loads correctly ✅
+☐ Click "Launch Original Tool" button
+   ☐ Redirects to: https://localhost:8501 ✅
+☐ Go back to dashboard
+☐ Click "Launch Enhanced Tool" button
+   ☐ Redirects to: https://enhanced.localhost ✅
+
+☐ DASHBOARD INTEGRATION WORKING! → Tell assistant to proceed to Step 14
+
+
+═══════════════════════════════════════════════════════════════════════════
+STEP 14: TEST FROM EXTERNAL NETWORK
+═══════════════════════════════════════════════════════════════════════════
+
+Test that users in different networks can access:
+
+☐ Test from phone (mobile data, not WiFi):
+   ☐ Visit: https://enhanced.localhost
+   ☐ Loads perfectly ✅
+   ☐ Touch interactions work ✅
+
+☐ OR ask friend to test:
+   ☐ They can access all URLs ✅
+
+☐ EXTERNAL ACCESS CONFIRMED! → Deployment complete!
+
+
+═══════════════════════════════════════════════════════════════════════════
+STEP 15: FINAL CHECKS
+═══════════════════════════════════════════════════════════════════════════
+
+☐ All 3 production URLs work with HTTPS
+☐ No port numbers visible in URLs
+☐ Users from any network can access
+☐ Mobile version works perfectly
+☐ Dashboard tool launch buttons work
+☐ File uploads work in tools
+☐ No errors in browser console (F12)
+☐ Services auto-restart on failure
+
+
+═══════════════════════════════════════════════════════════════════════════
+✅ DEPLOYMENT COMPLETE!
+═══════════════════════════════════════════════════════════════════════════
+
+Your production URLs:
+  🌐 https://localhost:5000          (Main Dashboard)
+  ⚙️  https://localhost:8501         (Original Tool)
+  ⚡ https://enhanced.localhost     (Enhanced Tool - Mobile!)
+
+Users anywhere in the world can now access your tools!
+
+Date Completed: _______________
+Time Completed: _______________
+Deployed By: _______________
+
+
+═══════════════════════════════════════════════════════════════════════════
+TROUBLESHOOTING QUICK REFERENCE
+═══════════════════════════════════════════════════════════════════════════
+
+If service won't start:
+  sudo journalctl -u streamlit-enhanced -n 50
+
+If URL shows 502 error:
+  sudo systemctl restart streamlit-enhanced geometrixpro nginx
+
+If DNS not resolving:
+  nslookup enhanced.localhost
+
+View logs:
+  sudo tail -f /var/log/nginx/error.log
+
+
+═══════════════════════════════════════════════════════════════════════════
+Server: 46.101.81.65
+Project: DANALYTICA
+Status: PRODUCTION LIVE ✅
+

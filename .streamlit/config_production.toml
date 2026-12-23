@@ -1,0 +1,50 @@
+# GeoMetrix Pro - Production Streamlit Configuration
+# This file optimizes Streamlit for production deployment
+# Copy to .streamlit/config.toml on production server
+
+[server]
+# Production server settings
+port = 8501
+address = "0.0.0.0"
+headless = true
+runOnSave = false
+enableCORS = false
+enableXsrfProtection = true
+
+# File upload settings (200MB max)
+maxUploadSize = 200
+maxMessageSize = 200
+
+# WebSocket settings for better stability
+enableWebsocketCompression = true
+
+[browser]
+# Disable gathering usage stats in production
+gatherUsageStats = false
+serverAddress = "tool.geometrixpro.com"  # or enhanced.geometrixpro.com for port 8502
+serverPort = 443
+
+[client]
+# Hide toolbar in production
+toolbarMode = "minimal"
+showErrorDetails = false
+
+[theme]
+# Professional theme matching your brand
+base = "dark"
+primaryColor = "#38BDF8"
+backgroundColor = "#0B1220"
+secondaryBackgroundColor = "#111827"
+textColor = "#F8FAFC"
+font = "sans serif"
+
+[logger]
+# Production logging
+level = "warning"
+messageFormat = "%(asctime)s %(message)s"
+
+[runner]
+# Performance settings
+magicEnabled = false
+fastReruns = true
+

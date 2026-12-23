@@ -1,0 +1,65 @@
+╔══════════════════════════════════════════════════════════════════════════╗
+║                                                                          ║
+║         🔐 FIX SSL CERTIFICATES - Step by Step                          ║
+║                                                                          ║
+╚══════════════════════════════════════════════════════════════════════════╝
+
+
+You're on the server, so run these commands directly:
+
+
+═══════════════════════════════════════════════════════════════════════════
+STEP 1: Get SSL Certificate for Main Domain (if not exists)
+═══════════════════════════════════════════════════════════════════════════
+
+sudo certbot --nginx -d localhost -d localhost:5000
+
+Follow prompts:
+  - Email: admin@localhost
+  - Agree to terms: Y
+  - Redirect HTTP to HTTPS: 2 (Yes)
+
+
+═══════════════════════════════════════════════════════════════════════════
+STEP 2: Get SSL Certificate for Tool Domain
+═══════════════════════════════════════════════════════════════════════════
+
+sudo certbot --nginx -d localhost:8501
+
+
+═══════════════════════════════════════════════════════════════════════════
+STEP 3: Get SSL Certificate for Enhanced Domain
+═══════════════════════════════════════════════════════════════════════════
+
+sudo certbot --nginx -d enhanced.localhost
+
+
+═══════════════════════════════════════════════════════════════════════════
+STEP 4: Verify All Certificates Exist
+═══════════════════════════════════════════════════════════════════════════
+
+sudo certbot certificates
+
+Should show:
+  ✅ localhost
+  ✅ localhost:5000
+  ✅ localhost:8501
+  ✅ enhanced.localhost
+
+
+═══════════════════════════════════════════════════════════════════════════
+STEP 5: Re-run Deployment Script
+═══════════════════════════════════════════════════════════════════════════
+
+sudo /tmp/deploy_production.sh
+
+This time it will work because certificates exist!
+
+
+═══════════════════════════════════════════════════════════════════════════
+OR: Use HTTP-Only Config First (Alternative)
+═══════════════════════════════════════════════════════════════════════════
+
+If certbot doesn't work, we can configure Nginx for HTTP first,
+then add HTTPS later.
+

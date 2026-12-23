@@ -1,0 +1,59 @@
+==========================================
+FILES TO UPLOAD TO YOUR SERVER
+==========================================
+
+PRIMARY FILES (MUST UPLOAD):
+-----------------------------
+1. app.py
+   - Location: Root directory
+   - Contains: All Flask dashboard features + 200MB upload support
+
+2. Geometallurgy1011_enhanced.py
+   - Location: Root directory
+   - Contains: Streamlit analytics tool with all enhancements
+
+OPTIONAL CONFIG FILES (UPDATE IF EXISTS):
+------------------------------------------
+3. production_config.py
+   - Location: Root directory
+   - Contains: Production settings (200MB upload limit)
+
+4. .streamlit/config.toml
+   - Location: .streamlit/ directory
+   - Should contain: maxUploadSize = 200
+
+5. nginx_geometrixpro_complete.conf
+   - Location: Server config directory (usually /etc/nginx/sites-available/)
+   - Should contain: client_max_body_size 200M;
+
+==========================================
+IMPORTANT: PRESERVE THESE SETTINGS
+==========================================
+
+✅ File Upload Size: 200MB (already configured in updated files)
+✅ All existing features: Preserved
+✅ Database: Do NOT replace users.db (keep existing database)
+✅ Environment variables: Keep existing .env file
+✅ Templates and static files: Keep existing if they work
+
+==========================================
+QUICK UPLOAD CHECKLIST
+==========================================
+
+Before Upload:
+[ ] Test files locally to ensure they work
+[ ] Backup server files (app.py, Geometallurgy1011_enhanced.py)
+
+Upload Files:
+[ ] Upload app.py → Replace existing
+[ ] Upload Geometallurgy1011_enhanced.py → Replace existing
+[ ] Upload production_config.py (if exists on server)
+
+After Upload:
+[ ] Restart Flask application
+[ ] Restart Streamlit (if running separately)
+[ ] Verify file upload works (> 1MB)
+[ ] Test new features (hypothesis testing, Shewhart charts)
+
+==========================================
+

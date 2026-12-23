@@ -1,0 +1,322 @@
+{% extends "base.html" %}
+
+{% block title %}DANALYTICA - Universal Data Analytics Platform{% endblock %}
+
+{% block content %}
+<div class="hero-section">
+    <div class="container">
+        <div class="hero-content text-center">
+            <div class="animate-fade-in-up">
+                <h1 class="display-4 fw-bold mb-4">
+                    <span class="text-gradient">DANALYTICA</span>
+                </h1>
+                <p class="lead mb-5">
+                    The universal data analytics platform for all industries - from healthcare to finance, 
+                    manufacturing to retail. Advanced machine learning and predictive modeling for every sector.
+                </p>
+                <div class="d-flex justify-content-center gap-3 mb-5">
+                    {% if not current_user.is_authenticated %}
+                        <a href="{{ url_for('register') }}" class="btn btn-primary btn-lg px-5">
+                            <i class="fas fa-rocket me-2"></i>Start Free Trial
+                        </a>
+                        <a href="{{ url_for('login') }}" class="btn btn-outline-primary btn-lg px-5">
+                            <i class="fas fa-sign-in-alt me-2"></i>Sign In
+                        </a>
+                    {% else %}
+                        <a href="{{ url_for('dashboard') }}" class="btn btn-primary btn-lg px-5">
+                            <i class="fas fa-tachometer-alt me-2"></i>Go to Dashboard
+                        </a>
+                    {% endif %}
+                </div>
+            </div>
+            
+            <!-- Stats Section -->
+            <div class="row mt-5 pt-5">
+                <div class="col-md-3 col-6 mb-4">
+                    <div class="text-center">
+                        <div class="h2 fw-bold text-gradient mb-2">500+</div>
+                        <div class="text-muted">Active Users</div>
+                    </div>
+                </div>
+                <div class="col-md-3 col-6 mb-4">
+                    <div class="text-center">
+                        <div class="h2 fw-bold text-gradient mb-2">10K+</div>
+                        <div class="text-muted">Analyses Run</div>
+                    </div>
+                </div>
+                <div class="col-md-3 col-6 mb-4">
+                    <div class="text-center">
+                        <div class="h2 fw-bold text-gradient mb-2">99.9%</div>
+                        <div class="text-muted">Uptime</div>
+                    </div>
+                </div>
+                <div class="col-md-3 col-6 mb-4">
+                    <div class="text-center">
+                        <div class="h2 fw-bold text-gradient mb-2">24/7</div>
+                        <div class="text-muted">Support</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Features Section -->
+<div class="container py-5">
+    <div class="row mb-5">
+        <div class="col-12 text-center">
+            <h2 class="h1 fw-bold mb-3">Universal Analytics Features</h2>
+            <p class="lead text-muted">Everything you need for professional data analysis across all industries</p>
+        </div>
+    </div>
+    
+    <div class="row g-4">
+        <div class="col-lg-4 col-md-6">
+            <div class="feature-card h-100">
+                <div class="feature-icon">
+                    <i class="fas fa-database"></i>
+                </div>
+                <h5 class="fw-bold mb-3">Smart Data Processing</h5>
+                <p class="text-muted mb-0">
+                    Upload, clean, and preprocess datasets from any industry with intelligent 
+                    data validation and automated quality checks.
+                </p>
+            </div>
+        </div>
+        
+        <div class="col-lg-4 col-md-6">
+            <div class="feature-card h-100">
+                <div class="feature-icon">
+                    <i class="fas fa-chart-line"></i>
+                </div>
+                <h5 class="fw-bold mb-3">Interactive Visualizations</h5>
+                <p class="text-muted mb-0">
+                    Create stunning charts, cumulative frequency curves, and dashboards with 
+                    real-time data exploration for any sector.
+                </p>
+            </div>
+        </div>
+        
+        <div class="col-lg-4 col-md-6">
+            <div class="feature-card h-100">
+                <div class="feature-icon">
+                    <i class="fas fa-brain"></i>
+                </div>
+                <h5 class="fw-bold mb-3">Machine Learning</h5>
+                <p class="text-muted mb-0">
+                    Advanced ML models for classification, regression, and predictive analytics 
+                    with automated model selection for all industries.
+                </p>
+            </div>
+        </div>
+        
+        <div class="col-lg-4 col-md-6">
+            <div class="feature-card h-100">
+                <div class="feature-icon">
+                    <i class="fas fa-calculator"></i>
+                </div>
+                <h5 class="fw-bold mb-3">Statistical Analysis</h5>
+                <p class="text-muted mb-0">
+                    Comprehensive statistical tools including hypothesis testing, correlation 
+                    analysis, and advanced modeling techniques.
+                </p>
+            </div>
+        </div>
+        
+        <div class="col-lg-4 col-md-6">
+            <div class="feature-card h-100">
+                <div class="feature-icon">
+                    <i class="fas fa-crystal-ball"></i>
+                </div>
+                <h5 class="fw-bold mb-3">Predictive Analytics</h5>
+                <p class="text-muted mb-0">
+                    Advanced forecasting and prediction capabilities with confidence intervals 
+                    and model performance metrics.
+                </p>
+            </div>
+        </div>
+        
+        <div class="col-lg-4 col-md-6">
+            <div class="feature-card h-100">
+                <div class="feature-icon">
+                    <i class="fas fa-clock"></i>
+                </div>
+                <h5 class="fw-bold mb-3">Time Series Analysis</h5>
+                <p class="text-muted mb-0">
+                    Specialized tools for temporal data analysis, trend detection, and 
+                    seasonal decomposition.
+                </p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Benefits Section -->
+<div class="container py-5">
+    <div class="row align-items-center">
+        <div class="col-lg-6">
+            <h2 class="h1 fw-bold mb-4">Why Choose DANALYTICA?</h2>
+            <div class="mb-4">
+                <div class="d-flex align-items-start mb-3">
+                    <div class="feature-icon me-3" style="width: 50px; height: 50px; font-size: 1.2rem;">
+                        <i class="fas fa-shield-alt"></i>
+                    </div>
+                    <div>
+                        <h5 class="fw-bold">Enterprise Security</h5>
+                        <p class="text-muted mb-0">Bank-level encryption, secure data handling, and compliance with industry standards.</p>
+                    </div>
+                </div>
+                <div class="d-flex align-items-start mb-3">
+                    <div class="feature-icon me-3" style="width: 50px; height: 50px; font-size: 1.2rem;">
+                        <i class="fas fa-bolt"></i>
+                    </div>
+                    <div>
+                        <h5 class="fw-bold">Lightning Fast</h5>
+                        <p class="text-muted mb-0">Optimized algorithms and cloud infrastructure for rapid data processing.</p>
+                    </div>
+                </div>
+                <div class="d-flex align-items-start mb-3">
+                    <div class="feature-icon me-3" style="width: 50px; height: 50px; font-size: 1.2rem;">
+                        <i class="fas fa-users"></i>
+                    </div>
+                    <div>
+                        <h5 class="fw-bold">Team Collaboration</h5>
+                        <p class="text-muted mb-0">Share projects, collaborate in real-time, and manage team access efficiently.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-lg-6">
+            <div class="card">
+                <div class="card-body p-5">
+                    <h3 class="fw-bold mb-4">Ready to Transform Your Analysis?</h3>
+                    <p class="text-muted mb-4">
+                        Join leading companies across healthcare, finance, manufacturing, retail, 
+                        and research institutions using DANALYTICA for their data analysis needs.
+                    </p>
+                    {% if not current_user.is_authenticated %}
+                        <a href="{{ url_for('register') }}" class="btn btn-primary btn-lg w-100 mb-3">
+                            <i class="fas fa-rocket me-2"></i>Start Your Free Trial
+                        </a>
+                        <p class="text-center text-muted small mb-0">No credit card required • 7-day free trial</p>
+                    {% else %}
+                        <a href="{{ url_for('dashboard') }}" class="btn btn-primary btn-lg w-100">
+                            <i class="fas fa-arrow-right me-2"></i>Access Your Dashboard
+                        </a>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Testimonials Section -->
+<div class="container py-5">
+    <div class="row mb-5">
+        <div class="col-12 text-center">
+            <h2 class="h1 fw-bold mb-3">Trusted by Industry Leaders</h2>
+            <p class="lead text-muted">See what our customers say about DANALYTICA</p>
+        </div>
+    </div>
+    
+    <div class="row g-4">
+        <div class="col-lg-4">
+            <div class="card h-100">
+                <div class="card-body p-4">
+                    <div class="mb-3">
+                        <i class="fas fa-star text-warning"></i>
+                        <i class="fas fa-star text-warning"></i>
+                        <i class="fas fa-star text-warning"></i>
+                        <i class="fas fa-star text-warning"></i>
+                        <i class="fas fa-star text-warning"></i>
+                    </div>
+                    <p class="mb-3">"DANALYTICA has revolutionized our data analysis workflow. The advanced analytics capabilities are game-changing for our healthcare analytics."</p>
+                    <div class="d-flex align-items-center">
+                        <div class="feature-icon me-3" style="width: 40px; height: 40px; font-size: 1rem;">
+                            <i class="fas fa-user"></i>
+                        </div>
+                        <div>
+                            <div class="fw-bold">Dr. Sarah Chen</div>
+                            <div class="text-muted small">Senior Data Scientist, HealthTech Solutions</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <div class="col-lg-4">
+            <div class="card h-100">
+                <div class="card-body p-4">
+                    <div class="mb-3">
+                        <i class="fas fa-star text-warning"></i>
+                        <i class="fas fa-star text-warning"></i>
+                        <i class="fas fa-star text-warning"></i>
+                        <i class="fas fa-star text-warning"></i>
+                        <i class="fas fa-star text-warning"></i>
+                    </div>
+                    <p class="mb-3">"The predictive analytics features have improved our financial forecasting accuracy by 30%."</p>
+                    <div class="d-flex align-items-center">
+                        <div class="feature-icon me-3" style="width: 40px; height: 40px; font-size: 1rem;">
+                            <i class="fas fa-user"></i>
+                        </div>
+                        <div>
+                            <div class="fw-bold">Michael Rodriguez</div>
+                            <div class="text-muted small">Technical Director, FinTech Analytics</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <div class="col-lg-4">
+            <div class="card h-100">
+                <div class="card-body p-4">
+                    <div class="mb-3">
+                        <i class="fas fa-star text-warning"></i>
+                        <i class="fas fa-star text-warning"></i>
+                        <i class="fas fa-star text-warning"></i>
+                        <i class="fas fa-star text-warning"></i>
+                        <i class="fas fa-star text-warning"></i>
+                    </div>
+                    <p class="mb-3">"Excellent user interface and powerful analytics. Our research team productivity has increased significantly across all our data projects."</p>
+                    <div class="d-flex align-items-center">
+                        <div class="feature-icon me-3" style="width: 40px; height: 40px; font-size: 1rem;">
+                            <i class="fas fa-user"></i>
+                        </div>
+                        <div>
+                            <div class="fw-bold">Prof. James Wilson</div>
+                            <div class="text-muted small">Research Lead, University Research Center</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- CTA Section -->
+<div class="container py-5">
+    <div class="card">
+        <div class="card-body text-center p-5">
+            <h2 class="fw-bold mb-3">Ready to Get Started?</h2>
+            <p class="lead text-muted mb-4">
+                Join thousands of professionals using DANALYTICA for advanced data analytics across all industries.
+            </p>
+            {% if not current_user.is_authenticated %}
+                <div class="d-flex justify-content-center gap-3">
+                    <a href="{{ url_for('register') }}" class="btn btn-primary btn-lg px-5">
+                        <i class="fas fa-rocket me-2"></i>Start Free Trial
+                    </a>
+                    <a href="{{ url_for('login') }}" class="btn btn-outline-primary btn-lg px-5">
+                        <i class="fas fa-play me-2"></i>Watch Demo
+                    </a>
+                </div>
+            {% else %}
+                <a href="{{ url_for('dashboard') }}" class="btn btn-primary btn-lg px-5">
+                    <i class="fas fa-arrow-right me-2"></i>Go to Dashboard
+                </a>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}

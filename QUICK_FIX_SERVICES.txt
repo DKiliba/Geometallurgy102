@@ -1,0 +1,44 @@
+=================================================================
+QUICK FIX: Flask Login Page Not Showing
+=================================================================
+
+CONNECT TO SERVER:
+ssh root@46.101.81.65
+
+CHECK STATUS:
+sudo systemctl status geometrixpro
+sudo systemctl status nginx
+
+START FLASK (if not running):
+sudo systemctl start geometrixpro
+sudo systemctl enable geometrixpro
+
+RESTART ALL (recommended):
+sudo systemctl restart geometrixpro
+sudo systemctl restart nginx
+
+CHECK PORTS:
+sudo netstat -tlnp | grep -E ':(5000|8501)'
+
+TEST FLASK DIRECTLY:
+curl http://127.0.0.1:5000
+
+VIEW LOGS (if errors):
+sudo journalctl -u geometrixpro -n 50
+
+=================================================================
+EXPECTED FLOW:
+1. Visit: http://46.101.81.65 or https://localhost:5000
+2. Should see: Flask Login Page
+3. After login: Dashboard
+4. Click "Launch Tool": Streamlit opens
+
+=================================================================
+IF STILL NOT WORKING:
+Check Nginx config:
+sudo cat /etc/nginx/sites-available/geometrixpro | grep -A 10 "location /"
+
+Should show: proxy_pass http://127.0.0.1:5000;
+
+=================================================================
+

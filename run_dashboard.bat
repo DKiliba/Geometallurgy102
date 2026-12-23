@@ -1,0 +1,43 @@
+
+@echo off
+cd /d "%~dp0"
+streamlit run geometallurgy.py
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

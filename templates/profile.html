@@ -1,0 +1,287 @@
+{% extends "base.html" %}
+
+{% block title %}Profile - DANALYTICA{% endblock %}
+
+{% block content %}
+<div class="container py-5">
+    <!-- Header Section -->
+    <div class="row mb-5">
+        <div class="col-12">
+            <div class="card">
+                <div class="card-body p-5 text-center">
+                    <div class="feature-icon mb-4" style="width: 100px; height: 100px; font-size: 2.5rem;">
+                        <i class="fas fa-user-cog"></i>
+                    </div>
+                    <h2 class="fw-bold mb-3">Your Profile</h2>
+                    <p class="lead text-muted mb-0">
+                        Manage your account settings, API keys, and subscription details
+                    </p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row g-4">
+        <!-- Profile Settings -->
+        <div class="col-lg-8">
+            <div class="card">
+                <div class="card-header">
+                    <h5 class="fw-bold mb-0">
+                        <i class="fas fa-user me-2"></i>
+                        Profile Information
+                    </h5>
+                </div>
+                <div class="card-body p-4">
+                    <form method="POST">
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label for="username" class="form-label fw-bold">Username</label>
+                                <input type="text" class="form-control" id="username" name="username" value="{{ current_user.username }}" readonly>
+                                <small class="text-muted">Username cannot be changed</small>
+                            </div>
+                            
+                            <div class="col-md-6">
+                                <label for="email" class="form-label fw-bold">Email Address</label>
+                                <input type="email" class="form-control" id="email" name="email" value="{{ current_user.email }}" readonly>
+                                <small class="text-muted">Contact support to change email</small>
+                            </div>
+                            
+                            <div class="col-md-6">
+                                <label for="first_name" class="form-label fw-bold">First Name</label>
+                                <input type="text" class="form-control" id="first_name" name="first_name" value="{{ current_user.first_name or '' }}">
+                            </div>
+                            
+                            <div class="col-md-6">
+                                <label for="last_name" class="form-label fw-bold">Last Name</label>
+                                <input type="text" class="form-control" id="last_name" name="last_name" value="{{ current_user.last_name or '' }}">
+                            </div>
+                            
+                            <div class="col-md-6">
+                                <label for="company" class="form-label fw-bold">Company/Organization</label>
+                                <input type="text" class="form-control" id="company" name="company" value="{{ current_user.company or '' }}">
+                            </div>
+                            
+                            <div class="col-md-6">
+                                <label for="contact_preference" class="form-label fw-bold">Contact Preference</label>
+                                <select class="form-select" id="contact_preference" name="contact_preference">
+                                    <option value="email" {% if current_user.contact_preference == 'email' %}selected{% endif %}>Email</option>
+                                    <option value="phone" {% if current_user.contact_preference == 'phone' %}selected{% endif %}>Phone</option>
+                                    <option value="both" {% if current_user.contact_preference == 'both' %}selected{% endif %}>Both</option>
+                                </select>
+                            </div>
+                            
+                            <div class="col-12">
+                                <hr>
+                                <h6 class="fw-bold">Change Password</h6>
+                                <p class="small text-muted mb-3">Leave blank to keep your current password</p>
+                            </div>
+                            
+                            <div class="col-md-6">
+                                <label for="new_password" class="form-label fw-bold">New Password</label>
+                                <input type="password" class="form-control" id="new_password" name="new_password">
+                                <small class="text-muted">Minimum 8 characters</small>
+                            </div>
+                            
+                            <div class="col-md-6">
+                                <label for="confirm_password" class="form-label fw-bold">Confirm New Password</label>
+                                <input type="password" class="form-control" id="confirm_password" name="confirm_password">
+                            </div>
+                            
+                            <div class="col-12">
+                                <div class="d-grid">
+                                    <button type="submit" class="btn btn-primary">
+                                        <i class="fas fa-save me-2"></i>Save Changes
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+        
+        <!-- API Key & Subscription -->
+        <div class="col-lg-4">
+            <!-- API Key -->
+            <div class="card mb-4">
+                <div class="card-header">
+                    <h5 class="fw-bold mb-0">
+                        <i class="fas fa-key me-2"></i>
+                        API Access
+                    </h5>
+                </div>
+                <div class="card-body">
+                    <p class="small text-muted mb-3">
+                        Use your API key to access DANALYTICA programmatically
+                    </p>
+                    
+                    <div class="input-group mb-3">
+                        <input type="text" class="form-control" value="{{ current_user.api_key or 'No API key generated' }}" id="apiKey" readonly>
+                        <button class="btn btn-outline-secondary" type="button" onclick="copyApiKey()">
+                            <i class="fas fa-copy"></i>
+                        </button>
+                    </div>
+                    
+                    <div class="d-grid gap-2">
+                        <button class="btn btn-outline-primary btn-sm" onclick="regenerateApiKey()">
+                            <i class="fas fa-sync-alt me-2"></i>Regenerate Key
+                        </button>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Subscription Info -->
+            <div class="card">
+                <div class="card-header">
+                    <h5 class="fw-bold mb-0">
+                        <i class="fas fa-crown me-2"></i>
+                        Subscription
+                    </h5>
+                </div>
+                <div class="card-body">
+                    <div class="d-flex align-items-center mb-3">
+                        <div class="me-3">
+                            {% if current_user.subscription_tier == 'enterprise' %}
+                                <span class="badge bg-primary p-2"><i class="fas fa-building me-1"></i> Enterprise</span>
+                            {% elif current_user.subscription_tier == 'pro' %}
+                                <span class="badge bg-success p-2"><i class="fas fa-star me-1"></i> Pro</span>
+                            {% else %}
+                                <span class="badge bg-secondary p-2"><i class="fas fa-user me-1"></i> Free</span>
+                            {% endif %}
+                        </div>
+                        <div>
+                            <h6 class="fw-bold mb-0">{{ current_user.subscription_tier|title }} Plan</h6>
+                            {% if current_user.subscription_expires %}
+                                <small class="text-muted">Expires: {{ current_user.subscription_expires.strftime('%b %d, %Y') }}</small>
+                            {% else %}
+                                <small class="text-muted">Never expires</small>
+                            {% endif %}
+                        </div>
+                    </div>
+                    
+                    <div class="list-group small mb-3">
+                        {% if current_user.subscription_tier == 'free' %}
+                            <div class="list-group-item d-flex justify-content-between align-items-center">
+                                <span><i class="fas fa-check-circle text-success me-2"></i> Basic Analysis</span>
+                            </div>
+                            <div class="list-group-item d-flex justify-content-between align-items-center">
+                                <span><i class="fas fa-check-circle text-success me-2"></i> Standard Visualizations</span>
+                            </div>
+                            <div class="list-group-item d-flex justify-content-between align-items-center">
+                                <span><i class="fas fa-times-circle text-danger me-2"></i> Advanced Insights</span>
+                            </div>
+                        {% elif current_user.subscription_tier == 'pro' %}
+                            <div class="list-group-item d-flex justify-content-between align-items-center">
+                                <span><i class="fas fa-check-circle text-success me-2"></i> Advanced Analysis</span>
+                            </div>
+                            <div class="list-group-item d-flex justify-content-between align-items-center">
+                                <span><i class="fas fa-check-circle text-success me-2"></i> Interactive Visualizations</span>
+                            </div>
+                            <div class="list-group-item d-flex justify-content-between align-items-center">
+                                <span><i class="fas fa-check-circle text-success me-2"></i> Basic Insights</span>
+                            </div>
+                        {% else %}
+                            <div class="list-group-item d-flex justify-content-between align-items-center">
+                                <span><i class="fas fa-check-circle text-success me-2"></i> Enterprise Analysis</span>
+                            </div>
+                            <div class="list-group-item d-flex justify-content-between align-items-center">
+                                <span><i class="fas fa-check-circle text-success me-2"></i> Custom Visualizations</span>
+                            </div>
+                            <div class="list-group-item d-flex justify-content-between align-items-center">
+                                <span><i class="fas fa-check-circle text-success me-2"></i> Advanced Insights</span>
+                            </div>
+                        {% endif %}
+                    </div>
+                    
+                    {% if current_user.subscription_tier != 'enterprise' %}
+                        <div class="d-grid">
+                            <a href="/upgrade" class="btn btn-outline-primary btn-sm">
+                                <i class="fas fa-arrow-circle-up me-2"></i>Upgrade Plan
+                            </a>
+                        </div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Usage Statistics -->
+    <div class="row mt-4">
+        <div class="col-12">
+            <div class="card">
+                <div class="card-header">
+                    <h5 class="fw-bold mb-0">
+                        <i class="fas fa-chart-line me-2"></i>
+                        Usage Statistics
+                    </h5>
+                </div>
+                <div class="card-body">
+                    <div class="row text-center">
+                        <div class="col-md-3 col-6 mb-4">
+                            <div class="h3 fw-bold text-primary">{{ current_user.login_count or 0 }}</div>
+                            <div class="text-muted small">Total Logins</div>
+                        </div>
+                        <div class="col-md-3 col-6 mb-4">
+                            <div class="h3 fw-bold text-success">{{ current_user.analysis_sessions|length if current_user.analysis_sessions else 0 }}</div>
+                            <div class="text-muted small">Analysis Sessions</div>
+                        </div>
+                        <div class="col-md-3 col-6 mb-4">
+                            <div class="h3 fw-bold text-info">{{ current_user.scheduled_tasks|length if current_user.scheduled_tasks else 0 }}</div>
+                            <div class="text-muted small">Scheduled Tasks</div>
+                        </div>
+                        <div class="col-md-3 col-6 mb-4">
+                            <div class="h3 fw-bold text-warning">{{ current_user.consultation_requests|length if current_user.consultation_requests else 0 }}</div>
+                            <div class="text-muted small">Consultations</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+function copyApiKey() {
+    var apiKeyInput = document.getElementById("apiKey");
+    apiKeyInput.select();
+    apiKeyInput.setSelectionRange(0, 99999);
+    document.execCommand("copy");
+    
+    // Show toast or alert
+    alert("API key copied to clipboard!");
+}
+
+function regenerateApiKey() {
+    if (confirm("Are you sure you want to regenerate your API key? This will invalidate your existing key.")) {
+        // Send API request to regenerate key
+        fetch('/api/regenerate-key', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            }
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.api_key) {
+                document.getElementById("apiKey").value = data.api_key;
+                alert("API key regenerated successfully!");
+            }
+        });
+    }
+}
+
+// Password validation
+document.getElementById('confirm_password').addEventListener('input', function() {
+    const newPassword = document.getElementById('new_password').value;
+    const confirmPassword = this.value;
+    
+    if (newPassword && confirmPassword) {
+        if (newPassword !== confirmPassword) {
+            this.setCustomValidity("Passwords don't match");
+        } else {
+            this.setCustomValidity('');
+        }
+    }
+});
+</script>
+{% endblock %}

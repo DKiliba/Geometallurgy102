@@ -1,0 +1,34 @@
+=================================================================
+QUICK FIX: 502 Bad Gateway Error
+=================================================================
+
+CONNECT:
+ssh root@46.101.81.65
+
+CHECK FLASK STATUS:
+sudo systemctl status geometrixpro
+
+START FLASK (if not running):
+sudo systemctl start geometrixpro
+sudo systemctl enable geometrixpro
+
+VERIFY:
+sudo systemctl status geometrixpro
+curl http://127.0.0.1:5000
+
+IF STILL FAILING - CHECK LOGS:
+sudo journalctl -u geometrixpro -n 50
+
+IF SERVICE NOT FOUND - CHECK:
+ls -la /etc/systemd/system/geometrixpro.service
+ls -la /var/www/geometrixpro/app.py
+
+RELOAD NGINX:
+sudo systemctl reload nginx
+
+=================================================================
+ONE-LINE FIX:
+ssh root@46.101.81.65 "sudo systemctl start geometrixpro && sudo systemctl enable geometrixpro && sudo systemctl status geometrixpro"
+
+=================================================================
+

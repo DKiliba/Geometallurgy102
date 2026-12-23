@@ -1,0 +1,31 @@
+FILES TO UPLOAD TO SERVER
+==========================
+
+Upload these files to update your website:
+
+1. Geometallurgy1011_enhanced.py
+   Location: Root directory
+   Changes: Added Combo Plot feature, removed AI references
+
+2. templates/base.html
+   Location: templates/ directory
+   Changes: Fixed static header (full-width, fixed position)
+
+3. templates/dashboard.html
+   Location: templates/ directory
+   Changes: Removed AI references, updated branding
+
+4. templates/index.html
+   Location: templates/ directory
+   Changes: Removed AI references, updated to DANALYTICA
+
+5. templates/profile.html
+   Location: templates/ directory
+   Changes: Removed AI references
+
+6. templates/admin_dashboard.html
+   Location: templates/ directory
+   Changes: Updated branding (if not already done)
+
+IMPORTANT: Backup existing files before uploading!
+

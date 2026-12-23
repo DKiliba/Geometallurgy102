@@ -1,0 +1,63 @@
+=================================================================
+FRESH WEBSITE DEPLOYMENT - QUICK GUIDE
+=================================================================
+
+STEP 1: BACKUP (Safety First!)
+ssh root@46.101.81.65
+mkdir -p /root/backup_$(date +%Y%m%d_%H%M%S)
+cp -r /var/www/geometrixpro /root/backup_$(date +%Y%m%d_%H%M%S)/
+
+STEP 2: STOP SERVICES
+sudo systemctl stop geometrixpro
+sudo systemctl stop streamlit-original
+sudo systemctl stop streamlit-enhanced
+sudo systemctl stop nginx
+
+STEP 3: REMOVE OLD FILES
+cd /var/www/geometrixpro
+rm -f *.py
+rm -f templates/*.html
+rm -f static/*
+rm -f uploads/*
+rm -rf __pycache__
+
+STEP 4: UPLOAD NEW FILES (Use FileZilla or SCP)
+Files to upload:
+- app.py
+- Geometallurgy101_enhanced.py
+- templates/base.html
+- templates/dashboard.html
+- templates/index.html
+- templates/profile.html
+- templates/admin_dashboard.html
+
+STEP 5: SET PERMISSIONS
+sudo chown -R www-data:www-data /var/www/geometrixpro
+sudo chmod 755 /var/www/geometrixpro
+sudo chmod 644 /var/www/geometrixpro/*.py
+sudo chmod 644 /var/www/geometrixpro/templates/*.html
+
+STEP 6: RESTART SERVICES
+sudo systemctl start geometrixpro
+sudo systemctl enable geometrixpro
+sudo systemctl restart nginx
+
+STEP 7: VERIFY
+sudo systemctl status geometrixpro
+curl http://127.0.0.1:5000
+
+Visit: https://localhost:5000
+
+=================================================================
+POWERSHELL UPLOAD COMMANDS:
+cd "C:\Users\KILIBA\OneDrive\Desktop\cursor\Geometallurgy101"
+scp app.py root@46.101.81.65:/var/www/geometrixpro/
+scp Geometallurgy101_enhanced.py root@46.101.81.65:/var/www/geometrixpro/
+scp templates\base.html root@46.101.81.65:/var/www/geometrixpro/templates/
+scp templates\dashboard.html root@46.101.81.65:/var/www/geometrixpro/templates/
+scp templates\index.html root@46.101.81.65:/var/www/geometrixpro/templates/
+scp templates\profile.html root@46.101.81.65:/var/www/geometrixpro/templates/
+scp templates\admin_dashboard.html root@46.101.81.65:/var/www/geometrixpro/templates/
+
+=================================================================
+

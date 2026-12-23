@@ -1,0 +1,27 @@
+[global]
+developmentMode = false
+
+[browser]
+serverAddress = "localhost"
+gatherUsageStats = false
+
+[theme]
+base = "light"
+primaryColor = "#C5E6F6"
+backgroundColor = "#E8F6FC"
+secondaryBackgroundColor = "#D7EEF8"
+textColor = "#000000"
+font = "sans serif"
+
+[server]
+headless = true
+port = 8502
+address = "localhost"
+enableCORS = false
+enableXsrfProtection = false
+maxUploadSize = 200
+maxMessageSize = 200
+
+[client]
+showErrorDetails = true
+toolbarMode = "minimal"

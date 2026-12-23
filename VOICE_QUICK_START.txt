@@ -1,0 +1,86 @@
+🎤 VOICE ASSISTANT - QUICK START GUIDE
+=====================================
+
+🚀 GET STARTED IN 5 MINUTES:
+
+STEP 1: Install Voice Packages
+-------------------------------
+Windows (easiest):
+   Double-click: install_voice_assistant.bat
+   
+OR Manual:
+   pip install -r requirements_voice.txt
+
+
+STEP 2: Launch App
+-------------------
+   python -m streamlit run Geometallurgy101_enhanced.py --server.port 8502
+
+
+STEP 3: Activate Voice Assistant
+---------------------------------
+1. Open app in browser (http://localhost:8502)
+2. Look at SIDEBAR → "🎤 Voice Assistant"
+3. Click "🚀 Activate Voice Assistant"
+4. Choose: "🎯 Base (Recommended)"
+5. Wait for download (~140MB, first time only)
+6. Grant microphone permission when asked
+
+
+STEP 4: Test Your First Command
+--------------------------------
+1. Click "🎤 SPEAK COMMAND"
+2. Say: "Show me a histogram"
+3. Wait for transcription
+4. Watch it execute!
+
+
+🎤 TRY THESE COMMANDS:
+
+Visualizations:
+- "Show me a histogram of Ball Mill power"
+- "Create scatter plot for Recirculating load"
+- "Display correlation heatmap"
+
+Analysis:
+- "Run regression analysis"
+- "Perform t-test"
+- "Show CUSUM analysis"
+
+Multi-Language (mix freely):
+- "Mostre-me a histogram of the data"
+- "Create un scatter plot para this column"
+
+
+🌍 SUPPORTED LANGUAGES:
+
+English, Spanish, French, Portuguese, German, Chinese, 
+Japanese, Swahili, Zulu, and 90+ more!
+
+Can MIX languages in same command!
+
+
+💡 TIPS:
+
+✅ Speak clearly at normal pace
+✅ Mention exact column names from your data
+✅ Keep commands simple at first
+✅ Use Base or Medium model for technical terms
+✅ Reduce background noise
+
+
+📚 FULL DOCUMENTATION:
+
+See: VOICE_ASSISTANT_IMPLEMENTED.md (47 pages)
+See: INSTALL_VOICE_ASSISTANT.md (detailed setup)
+
+
+📞 SUPPORT:
+
+Email: admin@localhost
+Phone: +27731464259
+
+
+🎉 THAT'S IT! START TALKING TO YOUR DATA! 🎤
+
+

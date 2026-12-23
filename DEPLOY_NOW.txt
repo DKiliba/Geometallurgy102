@@ -1,0 +1,175 @@
+╔══════════════════════════════════════════════════════════════════════════╗
+║                                                                          ║
+║         🔋 DANALYTICA - Deploy to YOUR Server NOW!                   ║
+║                                                                          ║
+║                Server: 46.101.81.65                                      ║
+║                                                                          ║
+╚══════════════════════════════════════════════════════════════════════════╝
+
+
+═══════════════════════════════════════════════════════════════════════════
+OPTION 1: AUTOMATED DEPLOYMENT (EASIEST - RECOMMENDED!)
+═══════════════════════════════════════════════════════════════════════════
+
+Open PowerShell and run:
+
+   cd C:\Users\KILIBA\OneDrive\Desktop\cursor\Geometallurgy101
+   .\DEPLOY_TO_YOUR_SERVER.ps1
+
+That's it! The script will:
+   ✅ Upload all files
+   ✅ Run deployment automatically
+   ✅ Set up all services
+   ✅ Start everything
+
+
+═══════════════════════════════════════════════════════════════════════════
+OPTION 2: MANUAL DEPLOYMENT (Copy-Paste Commands)
+═══════════════════════════════════════════════════════════════════════════
+
+╔═══════════════════════════════════════════════════════════════╗
+║ STEP 1: Upload Files (Run on YOUR Windows PC)                ║
+╚═══════════════════════════════════════════════════════════════╝
+
+Open PowerShell and copy-paste these commands:
+
+cd C:\Users\KILIBA\OneDrive\Desktop\cursor\Geometallurgy101
+
+scp Geometallurgy101_enhanced.py root@46.101.81.65:/var/www/geometrixpro/
+
+scp app.py root@46.101.81.65:/var/www/geometrixpro/
+
+scp config.py root@46.101.81.65:/var/www/geometrixpro/
+
+scp templates\dashboard.html root@46.101.81.65:/var/www/geometrixpro/templates/
+
+scp nginx_production_complete.conf root@46.101.81.65:/tmp/
+
+scp .streamlit\config_production.toml root@46.101.81.65:/var/www/geometrixpro/.streamlit/config.toml
+
+scp deploy_production.sh root@46.101.81.65:/tmp/
+
+
+╔═══════════════════════════════════════════════════════════════╗
+║ STEP 2: SSH into Your Server                                  ║
+╚═══════════════════════════════════════════════════════════════╝
+
+ssh root@46.101.81.65
+
+
+╔═══════════════════════════════════════════════════════════════╗
+║ STEP 3: Run Automated Deployment (On Server)                 ║
+╚═══════════════════════════════════════════════════════════════╝
+
+chmod +x /tmp/deploy_production.sh
+sudo /tmp/deploy_production.sh
+
+(This will automatically:)
+   ✅ Create backups
+   ✅ Verify files
+   ✅ Set up services
+   ✅ Configure Nginx
+   ✅ Start everything
+
+
+╔═══════════════════════════════════════════════════════════════╗
+║ STEP 4: Get SSL Certificate (On Server - One Time Only)      ║
+╚═══════════════════════════════════════════════════════════════╝
+
+Check if certificate exists:
+   sudo certbot certificates | grep enhanced
+
+If NOT exists, run:
+   sudo certbot --nginx -d enhanced.localhost
+
+Follow prompts:
+   - Email: admin@localhost
+   - Agree to terms: Y
+   - Redirect HTTP to HTTPS: 2
+
+
+╔═══════════════════════════════════════════════════════════════╗
+║ STEP 5: Verify Everything Works                              ║
+╚═══════════════════════════════════════════════════════════════╝
+
+Test on server:
+   curl -I http://localhost:5000
+   curl -I http://localhost:8501
+   curl -I http://localhost:8502
+
+Test in browser:
+   https://localhost:5000
+   https://localhost:8501
+   https://enhanced.localhost  ⚡ NEW!
+
+
+═══════════════════════════════════════════════════════════════════════════
+QUICK TROUBLESHOOTING
+═══════════════════════════════════════════════════════════════════════════
+
+If something doesn't work:
+
+1. Check service status:
+   sudo systemctl status streamlit-enhanced
+
+2. View logs:
+   sudo journalctl -u streamlit-enhanced -n 50
+
+3. Restart services:
+   sudo systemctl restart streamlit-enhanced geometrixpro nginx
+
+4. Test Nginx config:
+   sudo nginx -t
+
+
+═══════════════════════════════════════════════════════════════════════════
+IMPORTANT DNS CONFIGURATION (Do BEFORE deployment!)
+═══════════════════════════════════════════════════════════════════════════
+
+Make sure you have these DNS records:
+
+In your domain registrar (Namecheap, Cloudflare, etc.):
+
+   Type: A
+   Host: enhanced
+   Value: 46.101.81.65
+   TTL: Automatic
+
+Wait 5-10 minutes, then verify:
+   nslookup enhanced.localhost
+   
+Should return: 46.101.81.65 ✅
+
+
+═══════════════════════════════════════════════════════════════════════════
+AFTER DEPLOYMENT - YOUR LIVE URLS
+═══════════════════════════════════════════════════════════════════════════
+
+🌐 Main Dashboard:  https://localhost:5000
+⚙️  Original Tool:   https://localhost:8501
+⚡ Enhanced Tool:   https://enhanced.localhost  [NEW!]
+
+
+═══════════════════════════════════════════════════════════════════════════
+SUPPORT
+═══════════════════════════════════════════════════════════════════════════
+
+If you need help:
+   📧 Email: admin@localhost
+   📱 Phone: +27731464259
+   📖 Docs: README_PRODUCTION_DEPLOYMENT.md
+
+
+═══════════════════════════════════════════════════════════════════════════
+✅ YOU'RE READY!
+═══════════════════════════════════════════════════════════════════════════
+
+Choose your deployment method:
+
+   🚀 FASTEST: Run DEPLOY_TO_YOUR_SERVER.ps1 in PowerShell
+   📋 MANUAL:  Copy-paste commands from above
+
+Either way, you'll have a production-ready website in minutes!
+
+Good luck! 🎉
+
