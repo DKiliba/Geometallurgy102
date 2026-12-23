@@ -5,12 +5,11 @@ Run this script on your DigitalOcean server
 """
 
 from app import app, db, User
-from werkzeug.security import generate_password_hash
 import subprocess
 import sys
 
 def fix_admin_accounts():
-    """Fix admin accounts with correct password and role"""
+    """Grant admin role without resetting or printing a password."""
     print("🔧 Fixing admin accounts...")
     
     with app.app_context():
@@ -23,8 +22,7 @@ def fix_admin_accounts():
         for email in admin_emails:
             user = User.query.filter_by(email=email).first()
             if user:
-                # Reset password and set admin role
-                user.password = generate_password_hash('AdminPass123!')
+                # Keep the existing password. Set the password through the reset flow.
                 user.role = 'admin'
                 user.is_verified = True
                 user.is_admin = True  # Also set the is_admin flag for compatibility
@@ -33,8 +31,8 @@ def fix_admin_accounts():
                 print(f"✅ Fixed admin account:")
                 print(f"   Email: {email}")
                 print(f"   Username: {user.username}")
-                print(f"   Password: AdminPass123!")
                 print(f"   Role: {user.role}")
+                print("   Password unchanged. Use the password-reset flow to set a new password.")
                 print()
             else:
                 print(f"❌ User not found: {email}")
@@ -42,18 +40,9 @@ def fix_admin_accounts():
         # Create a new admin if none exist
         admin_count = User.query.filter_by(role='admin').count()
         if admin_count == 0:
-            print("🆕 Creating new admin account...")
-            new_admin = User(
-                username='admin',
-                email='admin@geometrixpro.com',
-                password=generate_password_hash('AdminPass123!'),
-                role='admin',
-                is_admin=True,
-                is_verified=True
-            )
-            db.session.add(new_admin)
-            db.session.commit()
-            print(f"✅ Created new admin: admin@geometrixpro.com / AdminPass123!")
+            print("🆕 No admin account exists.")
+            print("   Create one through registration or the password-reset flow.")
+            print("   This script does not set or print a password.")
 
 def install_missing_dependencies():
     """Install missing Python dependencies"""
@@ -121,9 +110,9 @@ def main():
     
     if streamlit_ok:
         print("✅ Admin accounts fixed and Streamlit ready!")
-        print("\n🔑 Login credentials:")
-        print("   Email: admin@geometrixpro.com")
-        print("   Password: AdminPass123!")
+        print("\n🔑 Login:")
+        print("   Use the existing admin account.")
+        print("   Set or recover the password with the password-reset flow.")
     else:
         print("⚠️  Admin accounts fixed, but Streamlit needs manual installation")
         print("   Run: pip install streamlit")

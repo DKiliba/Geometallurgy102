@@ -22,7 +22,7 @@ exit
 STEP 3: Test in browser
 ------------------------------------------------------------
 1. Go to: https://localhost:5000
-2. Login: admin / AdminPass123!
+2. Login with the existing admin account. Use password reset if needed.
 3. Click "Launch Enhanced Tool"
 4. Should open localhost:8501 in NEW TAB
 

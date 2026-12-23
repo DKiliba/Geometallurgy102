@@ -80,7 +80,7 @@
                         </div>
                         <div class="col-auto">
                             <span class="badge" style="background: rgba(255,255,255,0.2); color: white; padding: 0.75rem 1.5rem; border-radius: 25px; backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.3);">
-                                <i class="fas fa-crown me-1"></i>{{ current_user.subscription_tier|title }} Subscription
+                                <i class="fas fa-unlock me-1"></i>Free access
                             </span>
                         </div>
                     </div>
@@ -166,42 +166,18 @@
                         </div>
                     </div>
                 </div>
-            {% elif current_user.subscription_tier == 'free' and current_user.role != 'admin' %}
-                {% if current_user.is_trial_active() %}
-                    <div class="alert alert-info">
+            {% elif current_user.role != 'admin' %}
+                    <div class="alert alert-success">
                         <div class="row align-items-center">
                             <div class="col">
                                 <h5 class="mb-1">
-                                    <i class="fas fa-clock me-2"></i>
-                                    Trial Active
+                                    <i class="fas fa-unlock me-2"></i>
+                                    Free Access
                                 </h5>
-                                <p class="mb-0">Your trial expires on {{ current_user.trial_end.strftime('%B %d, %Y') }}. Upgrade to Pro for unlimited access!</p>
-                            </div>
-                            <div class="col-auto">
-                                <a href="{{ url_for('upgrade_subscription') }}" class="btn btn-primary">
-                                    <i class="fas fa-crown me-2"></i>Upgrade to Pro
-                                </a>
+                                <p class="mb-0">DANALYTICA is free to use. All analysis features are available without a paid plan.</p>
                             </div>
                         </div>
                     </div>
-                {% else %}
-                    <div class="alert alert-warning">
-                        <div class="row align-items-center">
-                            <div class="col">
-                                <h5 class="mb-1">
-                                    <i class="fas fa-exclamation-triangle me-2"></i>
-                                    Trial Expired
-                                </h5>
-                                <p class="mb-0">Your trial has expired. Upgrade to Pro to continue using all features!</p>
-                            </div>
-                            <div class="col-auto">
-                                <a href="{{ url_for('upgrade_subscription') }}" class="btn btn-warning">
-                                    <i class="fas fa-crown me-2"></i>Upgrade Now
-                                </a>
-                            </div>
-                        </div>
-                    </div>
-                {% endif %}
             {% elif current_user.role == 'admin' %}
                 <div class="alert alert-success" style="border-left: 4px solid #10b981;">
                     <div class="row align-items-center">
@@ -216,23 +192,6 @@
                             <a href="{{ url_for('admin_dashboard') }}" class="btn btn-outline-success">
                                 <i class="fas fa-cog me-1"></i>Admin Dashboard
                             </a>
-                        </div>
-                    </div>
-                </div>
-            {% elif current_user.subscription_tier == 'pro' %}
-                <div class="alert alert-success">
-                    <div class="row align-items-center">
-                        <div class="col">
-                            <h5 class="mb-1">
-                                <i class="fas fa-crown me-2"></i>
-                                Pro Subscription Active
-                            </h5>
-                            <p class="mb-0">Your pro subscription is active until {{ current_user.subscription_expires.strftime('%B %d, %Y') }}.</p>
-                        </div>
-                        <div class="col-auto">
-                            <span class="badge bg-success p-2">
-                                <i class="fas fa-check me-1"></i>All Features Available
-                            </span>
                         </div>
                     </div>
                 </div>

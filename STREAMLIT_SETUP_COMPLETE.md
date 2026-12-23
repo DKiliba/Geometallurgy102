@@ -141,7 +141,7 @@ nslookup localhost:8501
 
 1. **Login** to your website: `https://localhost:5000`
    - Username: `admin`
-   - Password: `AdminPass123!`
+   - Password: use the existing account password, or reset it if needed
 
 2. **Click "Launch Tool"** button in dashboard
 

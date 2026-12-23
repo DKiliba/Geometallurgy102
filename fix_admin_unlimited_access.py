@@ -81,7 +81,7 @@ def fix_admin_unlimited_access():
         print()
         print("🔑 Login with:")
         print("   Username: admin")
-        print("   Password: AdminPass123!")
+        print("   Password: unchanged; use the password-reset flow if needed")
         print()
         print("🚀 Now you can access ALL features including Machine Learning!")
 

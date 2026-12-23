@@ -324,17 +324,20 @@ class User(UserMixin, db.Model):
         return self.trial_end > datetime.now()
     
     def can_access_feature(self, feature):
-        """Check if user can access a specific feature"""
-        # Admin users have unlimited access to ALL features
-        if self.role == 'admin':
-            return True
-            
-        # Pro users with active subscription or in grace period
-        if self.subscription_tier == 'pro' and (self.is_subscription_active() or self.is_in_grace_period()):
-            return feature in PaymentConfig.PRO_FEATURES
-        elif self.is_trial_active():
-            return feature in PaymentConfig.TRIAL_FEATURES
-        return False
+        """Check if user can access a specific feature.
+
+        DANALYTICA is free to use. Paid plans, trials, and payment status
+        do not gate analysis features. Admin-only tools still require admin.
+        """
+        admin_only = {
+            'admin_panel',
+            'user_management',
+            'payment_management',
+            'system_analytics',
+        }
+        if feature in admin_only:
+            return self.role == 'admin'
+        return True
     
     def is_in_grace_period(self):
         """Check if user is in grace period after subscription expiration"""
@@ -2078,12 +2081,9 @@ def send_welcome_email(email, username):
         msg.body = f'''
         Welcome to DANALYTICA, {username}!
         
-        Thank you for joining our platform. You now have access to a 7-day free trial with:
-        - Basic data upload and cleaning
-        - Standard visualizations
-        - Limited analysis features
-        
-        Upgrade to Pro for full access to:
+        Thank you for joining our platform. DANALYTICA is free to use, including:
+        - Data upload and cleaning
+        - Visualizations
         - Advanced ML models
         - API access
         - Advanced analytics
@@ -2466,8 +2466,8 @@ def register():
                 company=company,
                 subscription_tier='free',
                 trial_start=datetime.utcnow(),
-                trial_end=datetime.utcnow() + timedelta(days=PaymentConfig.TRIAL_DURATION_DAYS),
-                payment_status='trial'
+                trial_end=None,
+                payment_status='active'
             )
             user.set_password(password)
             apply_owner_admin(user)
@@ -2479,7 +2479,7 @@ def register():
             if is_owner_email(email):
                 flash('Registration successful! Owner admin account created with full access.', 'success')
             else:
-                flash('Registration successful! You have a 7-day free trial.', 'success')
+                flash('Registration successful! DANALYTICA is free to use.', 'success')
             return redirect(url_for('login'))
         except Exception as exc:
             db.session.rollback()
@@ -2579,36 +2579,19 @@ def reset_password(token):
 # Pricing page route - Public access
 @app.route('/pricing')
 def pricing():
-    """Public pricing page for clients to view services and prices"""
-    return render_template('pricing.html')
+    """DANALYTICA is free; paid pricing is no longer required."""
+    flash('DANALYTICA is free to use. No paid plan is required.', 'info')
+    if current_user.is_authenticated:
+        return redirect(url_for('dashboard'))
+    return redirect(url_for('register'))
 
 # Subscription upgrade route - Online Card Payments Only
 @app.route('/upgrade', methods=['GET'])
 @login_required
 def upgrade_subscription():
-    """Upgrade from trial to pro subscription - Online card payments only"""
-    
-    # Admin users don't need to upgrade
-    if current_user.role == 'admin':
-        flash('You are an administrator with full access to all features!', 'info')
-        return redirect(url_for('dashboard'))
-    
-    # Check if user is eligible for upgrade
-    if current_user.subscription_tier == 'pro':
-        flash('You already have a pro subscription!', 'info')
-        return redirect(url_for('dashboard'))
-    
-    if current_user.is_trial_active():
-        flash('Your trial is still active. You can upgrade anytime!', 'info')
-    else:
-        flash('Your trial has expired. Upgrade to continue using all features!', 'warning')
-    
-    return render_template('upgrade_subscription.html', 
-                         amounts=PaymentConfig.PAYMENT_AMOUNTS,
-                         exchange_rates=PaymentConfig.EXCHANGE_RATES,
-                         trial_features=PaymentConfig.TRIAL_FEATURES,
-                         pro_features=PaymentConfig.PRO_FEATURES,
-                         card_types=PaymentConfig.FLUTTERWAVE_CONFIG['card_types'])
+    """Paid upgrades are disabled because DANALYTICA is free."""
+    flash('DANALYTICA is free to use. No upgrade or payment is required.', 'info')
+    return redirect(url_for('dashboard'))
 
 # Payment status route
 @app.route('/payment/status/<int:payment_id>')
@@ -2626,7 +2609,10 @@ def payment_status(payment_id):
 @app.route('/payment/confirm/<int:payment_id>', methods=['POST'])
 @login_required
 def confirm_payment(payment_id):
-    """Confirm payment manually (for bank transfers and mobile money)"""
+    """Paid confirmation is disabled because DANALYTICA is free."""
+    flash('DANALYTICA is free to use. Payment is not required.', 'info')
+    return redirect(url_for('dashboard'))
+
     try:
         payment = Payment.query.filter_by(id=payment_id, user_id=current_user.id).first()
         if not payment:
@@ -2666,17 +2652,17 @@ def confirm_payment(payment_id):
 
 # Feature access decorator
 def require_pro_feature(feature_name):
-    """Decorator to require pro subscription for specific features"""
+    """Decorator kept for route compatibility. Paid plans are not required."""
     def decorator(f):
         @wraps(f)
         def decorated_function(*args, **kwargs):
             if not current_user.is_authenticated:
                 return redirect(url_for('login'))
-            
+
             if not current_user.can_access_feature(feature_name):
-                flash(f'This feature requires a pro subscription. Upgrade now to access {feature_name}!', 'warning')
-                return redirect(url_for('upgrade_subscription'))
-            
+                flash('This admin feature requires an administrator account.', 'warning')
+                return redirect(url_for('dashboard'))
+
             return f(*args, **kwargs)
         return decorated_function
     return decorator
@@ -2945,7 +2931,9 @@ def send_renewal_reminder(user_id):
 
 @celery.task
 def handle_expired_subscription(user_id):
-    """Handle expired subscription - downgrade to free tier"""
+    """Paid subscriptions are unused because DANALYTICA is free."""
+    return
+
     try:
         with app.app_context():
             user = User.query.get(user_id)
@@ -3239,22 +3227,9 @@ def admin_check_subscriptions():
 @app.route('/subscription-management')
 @login_required
 def subscription_management():
-    """User subscription management page"""
-    # Get user's subscription details
-    active_subscription = Subscription.query.filter_by(
-        user_id=current_user.id, 
-        status='active'
-    ).first()
-    
-    # Get payment history
-    payment_history = Payment.query.filter_by(
-        user_id=current_user.id
-    ).order_by(Payment.created_at.desc()).limit(10).all()
-    
-    return render_template('subscription_management.html',
-                         user=current_user,
-                         subscription=active_subscription,
-                         payment_history=payment_history)
+    """Paid subscription management is unused because DANALYTICA is free."""
+    flash('DANALYTICA is free to use. No subscription or payment is required.', 'info')
+    return redirect(url_for('dashboard'))
 
 @app.route('/cancel-auto-renewal', methods=['POST'])
 @login_required
@@ -3438,7 +3413,12 @@ def verify_flutterwave_webhook(request_data, signature):
 @app.route('/payment/flutterwave/initiate', methods=['POST'])
 @login_required
 def initiate_flutterwave_payment():
-    """Initiate Flutterwave recurring card payment"""
+    """Paid checkout is disabled because DANALYTICA is free."""
+    return jsonify({
+        'success': False,
+        'error': 'DANALYTICA is free to use. Payment is not required.'
+    }), 403
+
     try:
         data = request.get_json()
         amount = float(data.get('amount', 1.00))  # Default $1

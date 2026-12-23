@@ -5,7 +5,6 @@ Run this on your server with: /var/www/geometrixpro/venv/bin/python fix_admin_co
 """
 
 from app import app, db, User
-from werkzeug.security import generate_password_hash
 from datetime import datetime, timedelta
 
 def fix_admin_accounts():
@@ -35,7 +34,6 @@ def fix_admin_accounts():
         admin_user = User.query.filter_by(email='admin@geometrixpro.com').first()
         if admin_user:
             print(f"✅ Found admin user: {admin_user.username}")
-            admin_user.set_password('AdminPass123!')  # Use set_password method
             admin_user.role = 'admin'
             admin_user.is_verified = True
             admin_user.subscription_tier = 'pro'
@@ -46,33 +44,18 @@ def fix_admin_accounts():
             print(f"✅ Admin account fixed!")
             print(f"   Username: {admin_user.username}")
             print(f"   Email: admin@geometrixpro.com")
-            print(f"   Password: AdminPass123!")
+            print("   Password unchanged. Use the password-reset flow to set a new password.")
             print()
         else:
-            print("❌ Admin user not found, creating new one...")
-            new_admin = User(
-                username='admin',
-                email='admin@geometrixpro.com',
-                role='admin',
-                is_verified=True,
-                subscription_tier='pro',
-                payment_status='active',
-                subscription_expires=datetime.utcnow() + timedelta(days=36500)
-            )
-            new_admin.set_password('AdminPass123!')
-            db.session.add(new_admin)
-            db.session.commit()
-            print(f"✅ Created new admin account!")
-            print(f"   Username: admin")
-            print(f"   Email: admin@geometrixpro.com")
-            print(f"   Password: AdminPass123!")
+            print("❌ Admin user not found.")
+            print("   Create the account through registration, then grant admin access.")
+            print("   This script does not set or print a password.")
             print()
         
         # Fix danfordkiliba@gmail.com
         dan_user = User.query.filter_by(email='danfordkiliba@gmail.com').first()
         if dan_user:
             print(f"✅ Found user: {dan_user.username}")
-            dan_user.set_password('AdminPass123!')  # Use set_password method
             dan_user.role = 'admin'
             dan_user.is_verified = True
             dan_user.subscription_tier = 'pro'
@@ -83,7 +66,7 @@ def fix_admin_accounts():
             print(f"✅ Account upgraded to admin!")
             print(f"   Username: {dan_user.username}")
             print(f"   Email: danfordkiliba@gmail.com")
-            print(f"   Password: AdminPass123!")
+            print("   Password unchanged. Use the password-reset flow to set a new password.")
             print()
         else:
             print("❌ danfordkiliba@gmail.com not found")
@@ -98,13 +81,13 @@ def fix_admin_accounts():
         if admin_user:
             print(f"Option 1:")
             print(f"  Username: {admin_user.username}")
-            print(f"  Password: AdminPass123!")
+            print("  Password: unchanged; use password reset if needed")
             print()
         
         if dan_user:
             print(f"Option 2:")
             print(f"  Username: {dan_user.username}")
-            print(f"  Password: AdminPass123!")
+            print("  Password: unchanged; use password reset if needed")
             print()
         
         print("=" * 50)

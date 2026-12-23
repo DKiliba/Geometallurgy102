@@ -249,10 +249,10 @@ streamlit run Geometallurgy101_enhanced.py --server.port 8501
 ### Web Portal (Flask - Port 5000)
 
 1. **Access the application**: Open your browser and navigate to `http://localhost:5000`
-2. **Register**: Create a new account (7-day free trial automatically activated)
+2. **Register**: Create a new account. DANALYTICA is free to use.
 3. **Login**: Access your dashboard
 4. **Launch Tools**: Click "Launch" to start the analytics tools
-5. **Manage Subscription**: Upgrade to Pro or manage your subscription
+5. **Use the tools**: All analysis features are available without a paid plan
 6. **Request Consultation**: Use the consultation system for expert guidance
 
 ### Analytics Tools (Streamlit - Port 8501/8502)
