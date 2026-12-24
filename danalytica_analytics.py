@@ -2027,6 +2027,14 @@ def page_visualizations():
                     )
                 )
                 st.plotly_chart(fig, use_container_width=True)
+                if chart_type == "Box":
+                    try:
+                        from ui.gap_panels import render_visualization_distribution_pair
+                        pair_col = col if "col" in locals() else (box_cols[0] if "box_cols" in locals() and box_cols else None)
+                        if pair_col and pair_col in df.columns:
+                            render_visualization_distribution_pair(df, pair_col)
+                    except Exception as gap_exc:
+                        st.warning(f"Paired violin could not be shown: {gap_exc}")
 
             elif chart_type == "Pie":
                 names = st.selectbox("Labels", cols)
@@ -3219,8 +3227,9 @@ def page_statistics():
     try:
         from ui.gap_panels import render_statistics_quality_gaps
         render_statistics_quality_gaps(df)
-        from ui.gap_panels import render_statistics_stationarity
+        from ui.gap_panels import render_statistics_stationarity, render_statistics_association_gaps
         render_statistics_stationarity(df)
+        render_statistics_association_gaps(df)
     except Exception as gap_exc:
         st.warning(f"Statistics checks could not be shown: {gap_exc}")
 
@@ -6942,8 +6951,10 @@ def page_ml():
     try:
         from ui.gap_panels import render_ml_leakage_audit
         render_ml_leakage_audit(df, target, features, strategy)
+        from ui.gap_panels import render_ml_plot_gaps
+        render_ml_plot_gaps(df, target, features, task)
     except Exception as gap_exc:
-        st.warning(f"Leakage audit could not be shown: {gap_exc}")
+        st.warning(f"Machine learning checks could not be shown: {gap_exc}")
     
     # Report Generation Section
     st.markdown("---")

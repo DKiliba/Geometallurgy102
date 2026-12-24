@@ -292,6 +292,9 @@ def page_ml_workbench():
             if compare_ids:
                 st.dataframe(tracker.compare_experiments(compare_ids), use_container_width=True)
 
+    from ui.gap_panels import render_workbench_complexity_curve
+    render_workbench_complexity_curve(df, target, features)
+
 
 def page_forecasting():
     st.header("Forecasting")
@@ -372,8 +375,9 @@ def page_domaining():
             db = run_dbscan(df, features, eps=eps, min_samples=min_s)
             st.write(f"Clusters: {db['n_clusters']}, Noise points: {db['noise_points']}")
 
-    from ui.gap_panels import render_domaining_sparse_projection
+    from ui.gap_panels import render_domaining_sparse_projection, render_domaining_plot_gaps
     render_domaining_sparse_projection(df)
+    render_domaining_plot_gaps(df)
 
 
 def page_metallurgical_response():

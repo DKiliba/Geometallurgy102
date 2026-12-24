@@ -17,6 +17,15 @@ from modules.data_quality_gaps import (
 )
 from modules.feature_engineering import FeatureEngineer, column_skew, stationarity_report
 from modules.unsupervised_learning import run_sparse_random_projection
+from modules.gap_plots import (
+    cluster_selection_curves,
+    double_descent_curve,
+    ks_plot_data,
+    partial_dependence_table,
+    pca_cumulative_variance,
+    pps_matrix,
+    split_impurity_curve,
+)
 
 
 def _df():
@@ -281,6 +290,158 @@ def ml_preprocessor_controls():
         help="Keep scaling for KNN, SVM, and linear models fit with gradient methods.",
     )
     return scaler, skip
+
+
+def render_statistics_association_gaps(df: pd.DataFrame) -> None:
+    """Items 13 and 14 on Statistics."""
+    st.markdown("---")
+    st.subheader("Predictive Power Score")
+    st.caption("This score is asymmetric. Correlation is symmetric and mostly numeric.")
+    cols = list(df.columns)
+    chosen = st.multiselect("Columns", cols, default=cols[: min(5, len(cols))], key="pps_cols")
+    if st.button("Compute Predictive Power Score", key="pps_run") and len(chosen) >= 2:
+        matrix = pps_matrix(df, chosen)
+        st.dataframe(matrix, use_container_width=True)
+        fig = px.imshow(matrix.astype(float), text_auto=".2f", title="Predictive Power Score (row predicts column)")
+        st.plotly_chart(fig, use_container_width=True)
+
+    st.subheader("KS plot")
+    numeric = df.select_dtypes(include=np.number).columns.tolist()
+    if len(numeric) >= 1:
+        left = st.selectbox("First sample column", numeric, key="ks_left")
+        mode = st.radio("Compare with", ["Another column", "A split of the same column"], horizontal=True, key="ks_mode")
+        if mode == "Another column" and len(numeric) >= 2:
+            right_col = st.selectbox("Second column", [c for c in numeric if c != left], key="ks_right")
+            series_b = df[right_col]
+            label_b = right_col
+        else:
+            mid = len(df) // 2
+            series_b = df[left].iloc[mid:]
+            label_b = f"{left} second half"
+        if st.button("Draw KS plot", key="ks_run"):
+            data = ks_plot_data(df[left] if mode == "Another column" else df[left].iloc[: len(df)//2], series_b)
+            fig = go.Figure()
+            fig.add_trace(go.Scatter(x=data["x"], y=data["cdf_a"], name=left if mode == "Another column" else f"{left} first half"))
+            fig.add_trace(go.Scatter(x=data["x"], y=data["cdf_b"], name=label_b))
+            if data["gap_x"] is not None:
+                fig.add_vline(x=data["gap_x"], line_dash="dash", annotation_text=f"gap {data['gap']:.3f}")
+            fig.update_layout(title="KS plot", xaxis_title="Value", yaxis_title="Cumulative share")
+            st.plotly_chart(fig, use_container_width=True)
+            st.write(f"KS statistic {data['ks_statistic']}, p-value {data['p_value']}")
+
+
+def render_visualization_distribution_pair(df: pd.DataFrame, column: str) -> None:
+    """Item 20: pair a box plot with the violin or raw distribution."""
+    st.markdown("**Box plot with the distribution beside it**")
+    st.caption("Different shapes can share the same five-number summary.")
+    fig = go.Figure()
+    fig.add_trace(go.Box(y=df[column], name="Box", boxmean=True))
+    fig.add_trace(go.Violin(y=df[column], name="Violin", box_visible=True, meanline_visible=True))
+    fig.update_layout(title=f"{column}: box and violin")
+    st.plotly_chart(fig, use_container_width=True)
+
+
+def render_ml_plot_gaps(df: pd.DataFrame, target: str, features: list[str], task: str) -> None:
+    """Items 15, 18, and 19 on Machine Learning."""
+    st.markdown("---")
+    st.subheader("Precision-recall curve")
+    model = st.session_state.get("best_model")
+    if task == "classification" and model is not None and hasattr(model, "predict_proba"):
+        try:
+            from sklearn.metrics import precision_recall_curve, average_precision_score
+            X = df[features]
+            y_raw = df[target]
+            le = st.session_state.get("label_encoder")
+            y = le.transform(y_raw.astype(str)) if le is not None else y_raw
+            proba = model.predict_proba(X)
+            if proba.shape[1] == 2:
+                precision, recall, _ = precision_recall_curve(y, proba[:, 1])
+                fig = go.Figure(go.Scatter(x=recall, y=precision, mode="lines", name="PR"))
+                fig.update_layout(title="Precision-recall curve", xaxis_title="Recall", yaxis_title="Precision")
+                st.plotly_chart(fig, use_container_width=True)
+                st.caption(f"Average precision: {average_precision_score(y, proba[:, 1]):.3f}")
+            else:
+                st.info("Precision-recall curve is drawn for binary classification.")
+        except Exception as exc:
+            st.info(f"Precision-recall curve not available: {exc}")
+    else:
+        st.info("Train a classification model to draw the precision-recall curve.")
+
+    st.subheader("Partial dependence")
+    if model is not None and features:
+        chosen = st.multiselect("Features for partial dependence", features, default=features[:1], key="pdp_feats")
+        if st.button("Plot partial dependence", key="pdp_run") and 1 <= len(chosen) <= 2:
+            try:
+                table = partial_dependence_table(model, df[features], chosen)
+                if len(chosen) == 1:
+                    fig = px.line(table, x=chosen[0], y="partial_dependence", title="Partial dependence")
+                else:
+                    fig = px.density_heatmap(table, x=chosen[0], y=chosen[1], z="partial_dependence", title="2-way partial dependence")
+                st.plotly_chart(fig, use_container_width=True)
+            except Exception as exc:
+                st.error(str(exc))
+
+    st.subheader("Gini and entropy split plot")
+    st.caption("Shown when the selected model is a decision tree.")
+    best = st.session_state.get("best_model")
+    model_step = best.named_steps.get("model") if best is not None and hasattr(best, "named_steps") else None
+    is_tree = model_step is not None and model_step.__class__.__name__.startswith("DecisionTree")
+    numeric = [c for c in features if pd.api.types.is_numeric_dtype(df[c])]
+    if is_tree and numeric:
+        split_col = st.selectbox("Candidate split feature", numeric, key="gini_col")
+        if st.button("Compare Gini and entropy", key="gini_run"):
+            gini = split_impurity_curve(df[split_col], df[target], "gini")
+            entropy = split_impurity_curve(df[split_col], df[target], "entropy")
+            fig = go.Figure()
+            fig.add_trace(go.Scatter(x=gini["threshold"], y=gini["impurity"], name="Gini"))
+            fig.add_trace(go.Scatter(x=entropy["threshold"], y=entropy["impurity"], name="Entropy"))
+            fig.update_layout(title=f"Split impurity for {split_col}", xaxis_title="Threshold", yaxis_title="Weighted impurity")
+            st.plotly_chart(fig, use_container_width=True)
+    else:
+        st.info("Select or train a decision tree, then compare Gini and entropy across splits.")
+
+
+def render_domaining_plot_gaps(df: pd.DataFrame) -> None:
+    """Items 16 and 17 on Domaining & Clustering."""
+    st.markdown("---")
+    st.subheader("Elbow curve and silhouette curve")
+    numeric = df.select_dtypes(include=np.number).columns.tolist()
+    cols = st.multiselect("Clustering columns", numeric, default=numeric[: min(4, len(numeric))], key="elbow_cols")
+    if st.button("Plot elbow and silhouette", key="elbow_run") and len(cols) >= 2:
+        curves = cluster_selection_curves(df, cols)
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=curves["k"], y=curves["inertia"], name="Inertia", yaxis="y1"))
+        fig.add_trace(go.Scatter(x=curves["k"], y=curves["silhouette"], name="Silhouette", yaxis="y2"))
+        fig.update_layout(title="Elbow and silhouette", yaxis=dict(title="Inertia"), yaxis2=dict(title="Silhouette", overlaying="y", side="right"))
+        st.plotly_chart(fig, use_container_width=True)
+        st.dataframe(curves, use_container_width=True, hide_index=True)
+
+    st.subheader("Cumulative explained variance")
+    if st.button("Plot cumulative PCA variance", key="pca_cum_run") and len(cols) >= 2:
+        out = pca_cumulative_variance(df, cols)
+        fig = go.Figure(go.Scatter(x=list(range(1, len(out["cumulative"]) + 1)), y=out["cumulative"], mode="lines+markers"))
+        fig.update_layout(title="Cumulative explained variance", xaxis_title="Components", yaxis_title="Cumulative share")
+        st.plotly_chart(fig, use_container_width=True)
+        if out["warn_2d"]:
+            st.warning(f"The first two components explain only {out['first_two']:.1%} of the variance. A 2D PCA plot can hide most of the structure.")
+        else:
+            st.success(f"The first two components explain {out['first_two']:.1%} of the variance.")
+
+
+def render_workbench_complexity_curve(df: pd.DataFrame, target: str, features: list[str]) -> None:
+    st.markdown("---")
+    st.subheader("Bias-variance and double-descent curve")
+    st.caption("Train and validation error are plotted against model complexity, including widths past the interpolation point.")
+    if st.button("Plot complexity curve", key="dd_run"):
+        try:
+            curve = double_descent_curve(df[features], df[target])
+            fig = go.Figure()
+            fig.add_trace(go.Scatter(x=curve["complexity"], y=curve["train_mse"], name="Train error"))
+            fig.add_trace(go.Scatter(x=curve["complexity"], y=curve["validation_mse"], name="Validation error"))
+            fig.update_layout(title="Error against complexity", xaxis_title="Random-feature width", yaxis_title="MSE")
+            st.plotly_chart(fig, use_container_width=True)
+        except Exception as exc:
+            st.error(str(exc))
 
 
 TREE_LIKE_MODELS = {
