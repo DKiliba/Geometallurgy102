@@ -355,9 +355,16 @@ def page_forecasting():
 
     if st.button("Backtest last N periods"):
         try:
-            bt = backtest_forecast(df[series_col], horizon=min(horizon, 10), method="arima" if method == "ARIMA" else "exp")
+            bt = backtest_forecast(
+                df[series_col],
+                horizon=min(horizon, 10),
+                method="arima" if method == "ARIMA" else "exp",
+                order=arima_order,
+            )
             st.metric("Backtest MAE", f"{bt['mae']:.4f}")
             st.metric("Backtest RMSE", f"{bt['rmse']:.4f}")
+            if method == "ARIMA":
+                st.caption(f"Backtest ARIMA order: {bt.get('order')}")
             if bt.get("coverage") is not None:
                 st.metric("Interval coverage", f"{bt['coverage']:.1%}")
                 st.metric("Mean interval width", f"{bt['mean_interval_width']:.4g}")

@@ -79,6 +79,8 @@ def backtest_forecast(
     series: pd.Series,
     horizon: int = 5,
     method: str = "arima",
+    order: tuple[int, int, int] = (1, 1, 1),
+    seasonal_periods: int | None = None,
 ) -> dict[str, Any]:
     """Simple holdout backtest on last `horizon` points."""
     y = series.dropna().astype(float)
@@ -87,9 +89,9 @@ def backtest_forecast(
 
     train, actual = y.iloc[:-horizon], y.iloc[-horizon:]
     if method == "arima":
-        result = forecast_arima(train, horizon=horizon)
+        result = forecast_arima(train, horizon=horizon, order=order)
     else:
-        result = forecast_exponential_smoothing(train, horizon=horizon)
+        result = forecast_exponential_smoothing(train, horizon=horizon, seasonal_periods=seasonal_periods)
 
     predicted = np.array(result["forecast"][:horizon])
     mae = float(np.mean(np.abs(actual.values - predicted)))
@@ -102,6 +104,7 @@ def backtest_forecast(
 
     return {
         "method": method,
+        "order": order if method == "arima" else None,
         "mae": mae,
         "rmse": rmse,
         "actual": actual.tolist(),

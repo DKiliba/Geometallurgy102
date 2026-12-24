@@ -140,6 +140,12 @@ def init_state():
         st.session_state.current_page = "📤 Data Upload & Cleaning"  # Default page
     if 'uploaded_filename' not in st.session_state:
         st.session_state.uploaded_filename = None  # Track uploaded file name
+    if 'prep_recipe_steps' not in st.session_state:
+        st.session_state.prep_recipe_steps = []
+    if 'recipe_join_tables' not in st.session_state:
+        st.session_state.recipe_join_tables = {}
+    if 'uploaded_file_token' not in st.session_state:
+        st.session_state.uploaded_file_token = None
 
 
 def get_active_df():
@@ -230,7 +236,7 @@ def page_welcome_sidebar_controls():
 
 
 def page_data_upload_cleaning():
-    render_page_intro("Data upload", "Load a CSV, review the table, and clean it before analysis.")
+    render_page_intro("Data upload", "Load a CSV or Excel file, join a second table if needed, and clean the working table before analysis.")
 
     # Check if data already exists in session state
     data_exists = st.session_state.df is not None
@@ -242,34 +248,54 @@ def page_data_upload_cleaning():
         
         col1, col2 = st.columns([3, 1])
         with col1:
-            st.markdown("**Upload a new CSV to replace the current dataset:**")
+            st.markdown("**Upload a new CSV or Excel file to replace the current dataset:**")
         with col2:
             if st.button("Clear dataset", type="secondary"):
                 st.session_state.df = None
                 st.session_state.processed_df = None
                 st.session_state.aggregated_df = None
                 st.session_state.uploaded_filename = None
+                st.session_state.uploaded_file_token = None
+                st.session_state.prep_recipe_steps = []
+                st.session_state.recipe_join_tables = {}
                 st.success("Dataset cleared successfully!")
                 st.rerun()
 
-    uploaded_file = st.file_uploader("Choose a CSV file", type=["csv"])
+    uploaded_file = st.file_uploader("Choose a CSV or Excel file", type=["csv", "xlsx", "xls"])
 
     if uploaded_file is not None:
+        token = f"{uploaded_file.name}:{getattr(uploaded_file, 'size', '')}"
+        sheet_name = 0
         try:
-            df = pd.read_csv(uploaded_file)
+            from modules.prep_recipe import excel_sheet_names, read_uploaded_table
+            sheets = excel_sheet_names(uploaded_file)
+            if sheets:
+                sheet_name = st.selectbox("Excel sheet", sheets, key="upload_excel_sheet")
+                token = f"{token}:{sheet_name}"
         except Exception as e:
-            st.error(f"Could not read CSV: {e}")
+            st.error(f"Could not read the upload: {e}")
             return
-        if df.empty:
-            st.warning("The uploaded file is empty.")
-            return
-        st.session_state.df = df.copy()
-        st.session_state.processed_df = df.copy()
-        st.session_state.uploaded_filename = uploaded_file.name
-        st.success(f"Loaded {uploaded_file.name}.")
-        data_exists = True
-        if COMPREHENSIVE_PAGES_AVAILABLE:
-            render_data_profile_panel(df, expanded=True)
+        if st.session_state.get("uploaded_file_token") != token:
+            try:
+                df = read_uploaded_table(uploaded_file, sheet_name=sheet_name)
+            except Exception as e:
+                st.error(f"Could not read the file: {e}")
+                return
+            if df.empty:
+                st.warning("The uploaded file is empty.")
+                return
+            st.session_state.df = df.copy()
+            st.session_state.processed_df = df.copy()
+            st.session_state.uploaded_filename = uploaded_file.name
+            st.session_state.uploaded_file_token = token
+            st.session_state.prep_recipe_steps = []
+            st.session_state.recipe_join_tables = {}
+            st.success(f"Loaded {uploaded_file.name}.")
+            data_exists = True
+            if COMPREHENSIVE_PAGES_AVAILABLE:
+                render_data_profile_panel(df, expanded=True)
+        else:
+            data_exists = st.session_state.df is not None
     
     # Display data if it exists (either just uploaded or from previous session)
     if data_exists:
@@ -533,6 +559,8 @@ def page_data_upload_cleaning():
                     st.session_state.processed_df = dfp.fillna(method='ffill')
                 elif mv_strategy == "Backward Fill":
                     st.session_state.processed_df = dfp.fillna(method='bfill')
+                from ui.data_prep_panels import record_prep_step
+                record_prep_step({"op": "missing", "column": mv_col, "strategy": mv_strategy})
                 st.success(f"Applied: {mv_strategy}")
                 st.dataframe(st.session_state.processed_df.head())
 
@@ -542,6 +570,8 @@ def page_data_upload_cleaning():
             before = len(st.session_state.processed_df)
             st.session_state.processed_df.drop_duplicates(inplace=True)
             after = len(st.session_state.processed_df)
+            from ui.data_prep_panels import record_prep_step
+            record_prep_step({"op": "drop_duplicates"})
             st.success(f"Removed {before - after} duplicate rows.")
             st.dataframe(st.session_state.processed_df.head())
 
@@ -570,6 +600,8 @@ def page_data_upload_cleaning():
                     dfp.loc[dfp[out_col] < lb, out_col] = lb
                     dfp.loc[dfp[out_col] > ub, out_col] = ub
                     st.session_state.processed_df = dfp
+                from ui.data_prep_panels import record_prep_step
+                record_prep_step({"op": "iqr", "column": out_col, "action": out_action})
                 st.success(f"{out_action} applied to {out_col}.")
                 st.dataframe(st.session_state.processed_df.head())
         else:
@@ -596,6 +628,8 @@ def page_data_upload_cleaning():
                         st.session_state.processed_df[conv_col] = st.session_state.processed_df[conv_col].astype('category')
                     elif target_type == "String":
                         st.session_state.processed_df[conv_col] = st.session_state.processed_df[conv_col].astype(str)
+                    from ui.data_prep_panels import record_prep_step
+                    record_prep_step({"op": "convert", "column": conv_col, "target": target_type})
                     st.success(f"Converted {conv_col} to {target_type}.")
                     st.write(st.session_state.processed_df.dtypes) # Display updated dtypes
                     st.dataframe(st.session_state.processed_df[[conv_col]].head())
@@ -609,6 +643,8 @@ def page_data_upload_cleaning():
             new_name = st.text_input("New name", value=rcol)
             if st.button("Rename"):
                 st.session_state.processed_df.rename(columns={rcol: new_name}, inplace=True)
+                from ui.data_prep_panels import record_prep_step
+                record_prep_step({"op": "rename", "column": rcol, "new_name": new_name})
                 st.success(f"Renamed {rcol} → {new_name}")
                 st.dataframe(pd.DataFrame({"columns": st.session_state.processed_df.columns}))
 
@@ -633,12 +669,20 @@ def page_data_upload_cleaning():
         with col_prog3:
             st.metric("Completeness", f"{quality_score_processed:.1f}%")
 
+        try:
+            from ui.data_prep_panels import render_join_and_recipe
+            render_join_and_recipe(st.session_state.processed_df)
+        except Exception as prep_exc:
+            st.warning(f"Join and recipe controls could not be shown: {prep_exc}")
+
         if st.button("Reset to Original Data"):
             st.session_state.processed_df = st.session_state.df.copy()
+            st.session_state.prep_recipe_steps = []
+            st.session_state.recipe_join_tables = {}
             st.success("Data reset to original upload.")
             st.dataframe(st.session_state.processed_df.head())
     else:
-        st.info("Please upload a CSV file to begin.")
+        st.info("Please upload a CSV or Excel file to begin.")
 
 
 def page_visualizations():
@@ -8831,12 +8875,12 @@ def page_process_control():
     
     render_page_intro("Process control", "CUSUM, Shewhart, EWMA, and process capability.")
     
-    # Check for data
-    if 'df' not in st.session_state or st.session_state.df is None:
+    # Use the cleaned or time-aggregated working table when one exists.
+    df = get_active_df()
+    if df is None or df.empty:
         st.warning("⚠️ Please upload data first in the **Data Upload & Cleaning** section.")
         return
-    
-    df = st.session_state.df
+    st.caption("Process control uses the cleaned working table, including time aggregation when that is turned on.")
     
     # Navigation tabs for different control chart types
     control_tabs = st.tabs([
@@ -10699,11 +10743,13 @@ def generate_comprehensive_report():
                     st.markdown(section['content'])
             
             # Download button for the report
+            from modules.report_pdf import text_to_pdf_bytes
+            pdf_bytes = text_to_pdf_bytes(full_report)
             st.download_button(
                 label="📥 Download Full Report (PDF)",
-                data=full_report,
-                file_name=f"DANALYTICA_Report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt",
-                mime="text/plain"
+                data=pdf_bytes,
+                file_name=f"DANALYTICA_Report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf",
+                mime="application/pdf"
             )
             
             st.success("✅ Comprehensive report generated successfully!")
@@ -10818,8 +10864,9 @@ def page_geostrata_pro():
     """
     render_page_intro("Spatial analysis", "Variogram, kriging, and simulation on coordinate data.")
     
-    # Check if data is loaded
-    if 'df' not in st.session_state or st.session_state.df is None or st.session_state.df.empty:
+    # Use the cleaned or time-aggregated working table when one exists.
+    active = get_active_df()
+    if active is None or active.empty:
         st.warning("⚠️ Please upload and load your data first in the **Data Upload & Cleaning** section.")
         st.info("""
         **Spatial Analysis requires spatial data with coordinates:**
@@ -10836,7 +10883,8 @@ def page_geostrata_pro():
         """)
         return
     
-    df = st.session_state.df.copy()
+    df = active.copy()
+    st.caption("Spatial analysis uses the cleaned working table, including time aggregation when that is turned on.")
     
     # Main tabs for different functionalities
     geostrata_tabs = st.tabs([
@@ -10927,8 +10975,9 @@ def page_geostrata_pro():
                             # Convert to DataFrame
                             df_spatial = pd.DataFrame(gdf.drop(columns=['geometry']))
                             
-                            # Update session state
+                            # Update session state and the working table
                             st.session_state.df = df_spatial
+                            st.session_state.processed_df = df_spatial.copy()
                             df = df_spatial
                             
                             st.success(f"✅ Loaded {len(df_spatial)} features from {shapefile_upload.name}")
@@ -15089,6 +15138,10 @@ PAGE_LABELS = {
     "⚖️ Mass Balance": "Mass balance",
     "📐 Geostatistics": "Geostatistics",
     "🗺️ Spatial Analysis": "Spatial analysis",
+    "🧪 Design of Experiments": "Design of experiments",
+    "📏 Gage R&R": "Gage R&R",
+    "📊 Sample Size": "Sample size",
+    "🧬 Mixed Model": "Mixed model",
     "📋 Generate Report": "Report",
 }
 
@@ -15119,6 +15172,7 @@ def main():
             ],
             "Geometallurgy": ["🧬 Domaining & Clustering", "⚗️ Response Modeling", "📉 Grade-Tonnage Curves", "🗺️ Spatial ML", "⚖️ Mass Balance"],
             "Spatial": ["📐 Geostatistics", "🗺️ Spatial Analysis"],
+            "Industrial": ["🧪 Design of Experiments", "📏 Gage R&R", "📊 Sample Size", "🧬 Mixed Model"],
             "Report": ["📋 Generate Report"],
         }
         page_options = [item for group in nav_sections.values() for item in group]
@@ -15220,6 +15274,18 @@ def main():
         page_geostatistics()
     elif page == "🗺️ Spatial Analysis":
         page_geostrata_pro()
+    elif page == "🧪 Design of Experiments":
+        from ui.industrial_pages import page_design_of_experiments
+        page_design_of_experiments()
+    elif page == "📏 Gage R&R":
+        from ui.industrial_pages import page_gage_rr
+        page_gage_rr()
+    elif page == "📊 Sample Size":
+        from ui.industrial_pages import page_sample_size
+        page_sample_size()
+    elif page == "🧬 Mixed Model":
+        from ui.industrial_pages import page_mixed_model
+        page_mixed_model()
     elif page == "📋 Generate Report":
         generate_comprehensive_report()
 
