@@ -642,12 +642,13 @@ def render_workbench_validation_gaps(df: pd.DataFrame, target: str, features: li
     st.markdown("---")
     st.subheader("Train, validation, and one-use test")
     st.caption("Use validation for model changes. Score the test set only once.")
-    if st.button("Create workbench split", key="wb_tvt"):
+    if st.button("Create workbench split", key="wb_tvt_create"):
         st.session_state.wb_tvt = train_val_test_split(df[features], df[target])
         st.session_state.wb_test_used = False
         st.session_state.wb_model = None
-    if st.session_state.get("wb_tvt") is not None:
-        X_train, X_val, X_test, y_train, y_val, y_test = st.session_state.wb_tvt
+    split = st.session_state.get("wb_tvt")
+    if isinstance(split, tuple) and len(split) == 6:
+        X_train, X_val, X_test, y_train, y_val, y_test = split
         st.write({"train": len(X_train), "validation": len(X_val), "test": len(X_test)})
         if st.button("Fit on train and score validation", key="wb_val_score"):
             from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
@@ -698,11 +699,14 @@ def render_workbench_validation_gaps(df: pd.DataFrame, target: str, features: li
 
     st.subheader("Null-model leakage test")
     if st.button("Fit shuffled target", key="null_run"):
-        result = null_model_leakage_test(df[features], df[target], task)
-        if result["leakage_suspected"]:
-            st.warning(f"Shuffled-target score is still {result['null_score']:.3f}. Leakage is suspected.")
-        else:
-            st.success(f"Shuffled-target score is {result['null_score']:.3f}. No strong leakage signal.")
+        try:
+            result = null_model_leakage_test(df[features], df[target], task)
+            if result["leakage_suspected"]:
+                st.warning(f"Shuffled-target score is still {result['null_score']:.3f}. Leakage is suspected.")
+            else:
+                st.success(f"Shuffled-target score is {result['null_score']:.3f}. No strong leakage signal.")
+        except Exception as exc:
+            st.error(str(exc))
 
     st.subheader("Bayesian hyperparameter search")
     n_iter = st.slider("Bayesian iterations", 5, 25, 10, key="bayes_iter")

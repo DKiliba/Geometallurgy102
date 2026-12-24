@@ -20,7 +20,7 @@ from sklearn.metrics import (
     r2_score,
     top_k_accuracy_score,
 )
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import KFold, StratifiedKFold, cross_val_score, train_test_split
 from sklearn.naive_bayes import GaussianNB
 from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
 from sklearn.neural_network import MLPClassifier, MLPRegressor
@@ -54,7 +54,8 @@ def group_holdout_split(df: pd.DataFrame, group_col: str, test_fraction: float =
 def null_model_leakage_test(X: pd.DataFrame, y: pd.Series, task: str) -> dict[str, Any]:
     """Shuffle the target. A strong score on nonsense labels suggests leakage."""
     rng = np.random.default_rng(42)
-    y_null = pd.Series(rng.permutation(y.to_numpy()), index=y.index)
+    y_use = y.astype(str) if task == "classification" else y
+    y_null = pd.Series(rng.permutation(y_use.to_numpy()), index=y.index)
     X_train, X_test, y_train, y_test = train_test_split(X, y_null, test_size=0.25, random_state=42)
     pipe = _simple_pipe(
         RandomForestClassifier(n_estimators=50, random_state=42)
@@ -75,24 +76,135 @@ def null_model_leakage_test(X: pd.DataFrame, y: pd.Series, task: str) -> dict[st
 
 
 def bayesian_tune(X: pd.DataFrame, y: pd.Series, task: str, n_iter: int = 12) -> dict[str, Any]:
-    from skopt import BayesSearchCV
-    from skopt.space import Integer, Real
+    """Bayesian forest search with a Gaussian-process surrogate and expected improvement.
+
+    The search uses scikit-learn only. scikit-optimize 0.9.0 fails on current NumPy
+    (`numpy.int`) and on scikit-learn 1.10 (`GaussianProcessRegressor` has no `n_jobs`).
+    """
+    import warnings
+
+    from scipy.stats import norm
+    from sklearn.exceptions import ConvergenceWarning
+    from sklearn.gaussian_process import GaussianProcessRegressor
+    from sklearn.gaussian_process.kernels import ConstantKernel, Matern, WhiteKernel
 
     estimator = (
         RandomForestClassifier(random_state=42) if task == "classification" else RandomForestRegressor(random_state=42)
     )
     pipe = _simple_pipe(estimator, X)
-    space = {
-        "model__n_estimators": Integer(50, 250),
-        "model__max_depth": Integer(2, 16),
-        "model__min_samples_leaf": Integer(1, 8),
+    y_fit = y.astype(str) if task == "classification" else y
+    cv_splits = 3 if len(X) >= 15 else 2
+    scoring = "accuracy" if task == "classification" else "r2"
+    if task == "classification":
+        class_counts = pd.Series(y_fit).value_counts()
+        if not class_counts.empty and int(class_counts.min()) >= cv_splits:
+            cv = StratifiedKFold(n_splits=cv_splits, shuffle=True, random_state=42)
+        else:
+            cv = KFold(n_splits=cv_splits, shuffle=True, random_state=42)
+    else:
+        cv = KFold(n_splits=cv_splits, shuffle=True, random_state=42)
+
+    bounds = {
+        "n_estimators": (50.0, 250.0, True),
+        "max_depth": (2.0, 16.0, True),
+        "min_samples_leaf": (1.0, 8.0, True),
     }
     if task == "regression":
-        space["model__max_features"] = Real(0.3, 1.0)
-    cv = 3 if len(X) >= 15 else 2
-    search = BayesSearchCV(pipe, space, n_iter=n_iter, cv=cv, random_state=42, n_jobs=1)
-    search.fit(X, y)
-    return {"best_params": dict(search.best_params_), "best_score": float(search.best_score_), "pipeline": search.best_estimator_}
+        bounds["max_features"] = (0.3, 1.0, False)
+    names = list(bounds)
+    lo = np.array([bounds[name][0] for name in names], dtype=float)
+    hi = np.array([bounds[name][1] for name in names], dtype=float)
+    span = np.maximum(hi - lo, 1e-9)
+    rng = np.random.default_rng(42)
+
+    def decode(vector: np.ndarray) -> dict[str, Any]:
+        params: dict[str, Any] = {}
+        for i, name in enumerate(names):
+            low, high, as_int = bounds[name]
+            value = float(np.clip(vector[i], low, high))
+            params[name] = int(np.clip(round(value), int(low), int(high))) if as_int else value
+        return params
+
+    def param_key(params: dict[str, Any]) -> tuple:
+        return tuple((name, params[name]) for name in names)
+
+    def as_vector(params: dict[str, Any]) -> np.ndarray:
+        return np.array([float(params[name]) for name in names], dtype=float)
+
+    def score_params(params: dict[str, Any]) -> float:
+        model = clone(pipe)
+        model.set_params(**{f"model__{name}": params[name] for name in names})
+        scores = cross_val_score(model, X, y_fit, cv=cv, scoring=scoring, n_jobs=1)
+        return float(np.mean(scores))
+
+    n_iter = max(1, int(n_iter))
+    n_init = min(n_iter, max(4, n_iter // 3))
+    observed: list[dict[str, Any]] = []
+    scores: list[float] = []
+    seen: set[tuple] = set()
+
+    def draw_candidate(exclude: set[tuple]) -> dict[str, Any] | None:
+        for _ in range(40):
+            vector = lo + rng.random(len(names)) * (hi - lo)
+            params = decode(vector)
+            key = param_key(params)
+            if key not in exclude:
+                return params
+        return None
+
+    for _ in range(n_init):
+        params = draw_candidate(seen)
+        if params is None:
+            break
+        seen.add(param_key(params))
+        observed.append(params)
+        scores.append(score_params(params))
+
+    kernel = ConstantKernel(1.0, (1e-2, 1e2)) * Matern(
+        length_scale=np.ones(len(names)), length_scale_bounds=(1e-2, 10.0), nu=2.5
+    ) + WhiteKernel(noise_level=1e-3, noise_level_bounds=(1e-5, 1e-1))
+    while len(scores) < n_iter:
+        x_obs = np.vstack([as_vector(params) for params in observed])
+        y_obs = np.asarray(scores, dtype=float)
+        x_norm = (x_obs - lo) / span
+        y_std = float(y_obs.std())
+        y_norm = (y_obs - float(y_obs.mean())) / (y_std if y_std > 1e-12 else 1.0)
+        gp = GaussianProcessRegressor(kernel=kernel, normalize_y=False, random_state=42, n_restarts_optimizer=1)
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", category=ConvergenceWarning)
+            gp.fit(x_norm, y_norm)
+
+        pool: list[dict[str, Any]] = []
+        pool_keys: set[tuple] = set()
+        for _ in range(256):
+            candidate = draw_candidate(seen | pool_keys)
+            if candidate is None:
+                break
+            pool.append(candidate)
+            pool_keys.add(param_key(candidate))
+        if not pool:
+            break
+        cand_norm = (np.vstack([as_vector(params) for params in pool]) - lo) / span
+        mu, sigma = gp.predict(cand_norm, return_std=True)
+        sigma = np.maximum(sigma, 1e-9)
+        best = float(y_norm.max())
+        z = (mu - best) / sigma
+        expected_improvement = (mu - best) * norm.cdf(z) + sigma * norm.pdf(z)
+        chosen = pool[int(np.argmax(expected_improvement))]
+        seen.add(param_key(chosen))
+        observed.append(chosen)
+        scores.append(score_params(chosen))
+
+    if not scores:
+        raise RuntimeError("Bayesian search did not evaluate any hyperparameter setting.")
+
+    best_index = int(np.argmax(scores))
+    best_raw = observed[best_index]
+    best_params = {f"model__{name}": best_raw[name] for name in names}
+    best_pipe = clone(pipe)
+    best_pipe.set_params(**best_params)
+    best_pipe.fit(X, y_fit)
+    return {"best_params": best_params, "best_score": float(scores[best_index]), "pipeline": best_pipe}
 
 
 def _simple_pipe(estimator, X: pd.DataFrame) -> Pipeline:
