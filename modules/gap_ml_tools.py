@@ -29,6 +29,55 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 
+def infer_supervised_task(y: pd.Series) -> str:
+    """Treat text and low-cardinality integer labels as classes. Continuous numbers are regression."""
+    values = pd.Series(y).dropna()
+    if values.empty:
+        return "regression"
+    if pd.api.types.is_bool_dtype(values) or values.dtype.name in ("object", "category", "string"):
+        return "classification"
+    if pd.api.types.is_numeric_dtype(values):
+        numeric = pd.to_numeric(values, errors="coerce").dropna()
+        if numeric.empty:
+            return "regression"
+        integer_like = bool(np.allclose(numeric, np.round(numeric)))
+        if integer_like and 1 < int(numeric.nunique()) <= 15:
+            return "classification"
+        return "regression"
+    return "classification"
+
+
+def labeled_xy(X: pd.DataFrame, y: pd.Series, task: str) -> tuple[pd.DataFrame, pd.Series]:
+    """Drop rows with a missing target and keep classification labels in their original form."""
+    y = pd.Series(y)
+    X = X.loc[y.index]
+    keep = y.notna()
+    if task == "regression":
+        numeric = pd.to_numeric(y, errors="coerce")
+        keep = keep & numeric.notna()
+        y = numeric
+    X = X.loc[keep]
+    y = y.loc[keep]
+    if y.empty:
+        raise ValueError("No labeled rows remain after dropping missing target values.")
+    if task == "classification":
+        y = preserve_class_labels(y)
+    return X, y
+
+
+def preserve_class_labels(y: pd.Series) -> pd.Series:
+    """Keep discrete labels numeric when they started numeric. Do not invent a 'nan' class."""
+    if pd.api.types.is_bool_dtype(y) or pd.api.types.is_integer_dtype(y):
+        return y
+    if y.dtype.name in ("object", "category", "string"):
+        return y.astype(str)
+    if pd.api.types.is_numeric_dtype(y):
+        numeric = pd.to_numeric(y, errors="coerce")
+        if numeric.notna().all() and bool(np.allclose(numeric, np.round(numeric))):
+            return numeric.round().astype(int)
+    return y.astype(str)
+
+
 def train_val_test_split(X, y, val_size=0.2, test_size=0.2, random_state=42, stratify=None):
     X_temp, X_test, y_temp, y_test = train_test_split(
         X, y, test_size=test_size, random_state=random_state, stratify=stratify
@@ -53,9 +102,9 @@ def group_holdout_split(df: pd.DataFrame, group_col: str, test_fraction: float =
 
 def null_model_leakage_test(X: pd.DataFrame, y: pd.Series, task: str) -> dict[str, Any]:
     """Shuffle the target. A strong score on nonsense labels suggests leakage."""
+    X, y = labeled_xy(X, y, task)
     rng = np.random.default_rng(42)
-    y_use = y.astype(str) if task == "classification" else y
-    y_null = pd.Series(rng.permutation(y_use.to_numpy()), index=y.index)
+    y_null = pd.Series(rng.permutation(y.to_numpy()), index=y.index)
     X_train, X_test, y_train, y_test = train_test_split(X, y_null, test_size=0.25, random_state=42)
     pipe = _simple_pipe(
         RandomForestClassifier(n_estimators=50, random_state=42)
@@ -91,8 +140,8 @@ def bayesian_tune(X: pd.DataFrame, y: pd.Series, task: str, n_iter: int = 12) ->
     estimator = (
         RandomForestClassifier(random_state=42) if task == "classification" else RandomForestRegressor(random_state=42)
     )
+    X, y_fit = labeled_xy(X, y, task)
     pipe = _simple_pipe(estimator, X)
-    y_fit = y.astype(str) if task == "classification" else y
     cv_splits = 3 if len(X) >= 15 else 2
     scoring = "accuracy" if task == "classification" else "r2"
     if task == "classification":

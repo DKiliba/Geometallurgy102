@@ -177,7 +177,8 @@ def page_ml_workbench():
         return
 
     y = df[target]
-    task = "classification" if y.dtype.name in ("object", "category") or y.nunique() <= 15 else "regression"
+    from modules.gap_ml_tools import infer_supervised_task
+    task = infer_supervised_task(y)
     X = df[features]
 
     tab_cv, tab_tune, tab_automl, tab_imb, tab_exp = st.tabs([
