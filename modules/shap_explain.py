@@ -33,14 +33,27 @@ def _coalitions(feature_count: int, limit: int = 1024) -> np.ndarray:
     return ((masks[:, None] >> np.arange(feature_count)) & 1).astype(float)
 
 
-def _kernel_shap(estimator, matrix: np.ndarray) -> np.ndarray:
-    """Kernel SHAP with the column mean as the background. No external library."""
-    background = np.nanmean(matrix, axis=0)
-    filled = np.where(np.isfinite(matrix), matrix, background)
+def _as_background_matrix(background, matrix: np.ndarray) -> np.ndarray:
+    """Turn a mean vector or a sample of rows into a background matrix."""
+    if background is None:
+        return np.nanmean(matrix, axis=0, keepdims=True)
+    array = np.asarray(background, dtype=float)
+    if array.ndim == 1:
+        return array.reshape(1, -1)
+    if array.ndim != 2 or array.shape[1] != matrix.shape[1]:
+        raise ValueError("SHAP background must match the feature columns.")
+    return array
+
+
+def _kernel_shap(estimator, matrix: np.ndarray, background=None) -> tuple[np.ndarray, float]:
+    """Kernel SHAP against a background matrix. Predictions are averaged over background rows."""
+    background_rows = _as_background_matrix(background, matrix)
+    fill_values = np.nanmean(background_rows, axis=0)
+    filled = np.where(np.isfinite(matrix), matrix, fill_values)
     feature_count = filled.shape[1]
-    baseline = float(_predict(estimator, background.reshape(1, -1))[0])
+    baseline = float(np.mean(_predict(estimator, background_rows)))
     if feature_count == 1:
-        return (_predict(estimator, filled) - baseline).reshape(-1, 1)
+        return (_predict(estimator, filled) - baseline).reshape(-1, 1), baseline
     bits = _coalitions(feature_count)
     if len(bits) < 4:
         raise ValueError("Not enough feature coalitions to calculate SHAP.")
@@ -49,17 +62,21 @@ def _kernel_shap(estimator, matrix: np.ndarray) -> np.ndarray:
         (feature_count - 1) / (_binom(feature_count, int(size)) * size * (feature_count - size))
         for size in coalition_size
     ], dtype=float)
-    predictions = np.vstack([
-        _predict(estimator, np.where(bit == 1, filled, background))
-        for bit in bits
-    ])
+    predictions = []
+    for bit in bits:
+        row_preds = []
+        for bg in background_rows:
+            mixed = np.where(bit == 1, filled, bg)
+            row_preds.append(_predict(estimator, mixed))
+        predictions.append(np.mean(row_preds, axis=0))
+    predictions = np.vstack(predictions)
     weighted = bits * weights[:, None]
     normal = bits.T @ weighted
     normal = normal + np.eye(feature_count) * 1e-8
     solved = np.linalg.solve(normal, weighted.T @ (predictions - baseline)).T
     full_prediction = _predict(estimator, filled)
     solved += ((full_prediction - baseline) - solved.sum(axis=1))[:, None] / feature_count
-    return solved
+    return solved, baseline
 
 
 def _binom(n: int, k: int) -> int:
@@ -72,22 +89,27 @@ def _binom(n: int, k: int) -> int:
     return result
 
 
-def _linear_shap(estimator, matrix: np.ndarray) -> np.ndarray:
+def _linear_shap(estimator, matrix: np.ndarray, background=None) -> tuple[np.ndarray, float]:
     coef = np.asarray(estimator.coef_, dtype=float)
     if coef.ndim == 2:
         coef = coef[1] if coef.shape[0] > 1 else coef[0]
     coef = coef.reshape(-1)
     if coef.size != matrix.shape[1]:
         raise ValueError("Coefficient length does not match the transformed features.")
-    center = np.nanmean(matrix, axis=0)
-    return coef * (matrix - center)
+    background_rows = _as_background_matrix(background, matrix)
+    center = np.nanmean(background_rows, axis=0)
+    intercept = float(np.asarray(getattr(estimator, "intercept_", 0.0)).reshape(-1)[0])
+    baseline = float(intercept + np.dot(coef, center))
+    return coef * (matrix - center), baseline
 
 
-def compute_shap(estimator, matrix: np.ndarray, feature_names: list[str]) -> dict:
+def compute_shap(estimator, matrix: np.ndarray, feature_names: list[str], background=None) -> dict:
     """Return SHAP values for each row of ``matrix``.
 
     Linear models use the exact coefficient formula. Every other model uses
-    Kernel SHAP. Neither path needs the shap library.
+    Kernel SHAP. Neither path needs the shap library. ``background`` may be a
+    mean vector or a sample of rows; the base value is the prediction on that
+    background.
     """
     matrix = np.asarray(matrix, dtype=float)
     if matrix.ndim != 2 or matrix.shape[0] < 2 or matrix.shape[1] < 1:
@@ -98,11 +120,12 @@ def compute_shap(estimator, matrix: np.ndarray, feature_names: list[str]) -> dic
 
     method = None
     values = None
+    baseline = None
     if hasattr(estimator, "coef_"):
-        values = _linear_shap(estimator, matrix)
+        values, baseline = _linear_shap(estimator, matrix, background=background)
         method = "Exact linear SHAP"
     else:
-        values = _kernel_shap(estimator, matrix)
+        values, baseline = _kernel_shap(estimator, matrix, background=background)
         method = "Kernel SHAP"
 
     if values.shape != matrix.shape:
@@ -114,6 +137,7 @@ def compute_shap(estimator, matrix: np.ndarray, feature_names: list[str]) -> dic
         "Mean absolute SHAP": mean_abs,
         "Mean SHAP": mean_signed,
     }).sort_values("Mean absolute SHAP", ascending=False)
+    background_rows = _as_background_matrix(background, matrix)
     return {
         "values": values,
         "matrix": matrix,
@@ -121,6 +145,8 @@ def compute_shap(estimator, matrix: np.ndarray, feature_names: list[str]) -> dic
         "method": method,
         "table": table,
         "rows": int(matrix.shape[0]),
+        "base_value": float(baseline),
+        "background_rows": int(background_rows.shape[0]),
     }
 
 

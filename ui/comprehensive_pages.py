@@ -157,6 +157,8 @@ def page_feature_engineering():
     render_feature_engineering_gaps(_get_df())
     from ui.gap_panels import render_graph_features
     render_graph_features(_get_df())
+    from ui.method_panels import render_feature_engineering_methods
+    render_feature_engineering_methods(_get_df())
 
 
 def page_ml_workbench():
@@ -221,6 +223,9 @@ def page_ml_workbench():
                     y_pred = pipe.predict(X.loc[te_idx])
                     st.success(f"Block holdout: train={len(tr_idx)}, test={len(te_idx)}")
 
+        from ui.method_panels import render_workbench_cv_methods
+        render_workbench_cv_methods(df, target, features, task, X, y, pipe)
+
         if st.button("Generate Learning Curve"):
             lc = learning_curve_data(pipe, X, y, task=task)
             fig = go.Figure()
@@ -276,6 +281,8 @@ def page_ml_workbench():
                         st.text(ev["report"])
                     except Exception as e:
                         st.error(str(e))
+            from ui.method_panels import render_workbench_threshold
+            render_workbench_threshold(df, target, features, task)
 
     with tab_exp:
         tracker = ExperimentTracker()
@@ -300,6 +307,8 @@ def page_ml_workbench():
     from ui.gap_panels import render_workbench_complexity_curve, render_workbench_validation_gaps
     render_workbench_complexity_curve(df, target, features)
     render_workbench_validation_gaps(df, target, features, task)
+    from ui.method_panels import render_workbench_rfe
+    render_workbench_rfe(df, target, features, task)
 
 
 def page_forecasting():
@@ -313,12 +322,21 @@ def page_forecasting():
     series_col = st.selectbox("Series to forecast", numeric)
     horizon = st.slider("Forecast horizon", 3, 60, 12)
     method = st.radio("Method", ["ARIMA", "Exponential Smoothing"])
+    arima_order = (1, 1, 1)
+    if method == "ARIMA":
+        c_p, c_d, c_q = st.columns(3)
+        arima_order = (
+            int(c_p.number_input("ARIMA p", min_value=0, max_value=5, value=1, key="fc_arima_p")),
+            int(c_d.number_input("ARIMA d", min_value=0, max_value=2, value=1, key="fc_arima_d")),
+            int(c_q.number_input("ARIMA q", min_value=0, max_value=5, value=1, key="fc_arima_q")),
+        )
+        st.caption("Choose p and q from the ACF and PACF charts below rather than leaving the order at (1, 1, 1).")
 
     if st.button("Generate Forecast", type="primary"):
         series = df[series_col]
         try:
             if method == "ARIMA":
-                result = forecast_arima(series, horizon=horizon)
+                result = forecast_arima(series, horizon=horizon, order=arima_order)
             else:
                 sp = st.session_state.get("_forecast_sp", 12)
                 result = forecast_exponential_smoothing(series, horizon=horizon, seasonal_periods=sp)
@@ -340,8 +358,15 @@ def page_forecasting():
             bt = backtest_forecast(df[series_col], horizon=min(horizon, 10), method="arima" if method == "ARIMA" else "exp")
             st.metric("Backtest MAE", f"{bt['mae']:.4f}")
             st.metric("Backtest RMSE", f"{bt['rmse']:.4f}")
+            if bt.get("coverage") is not None:
+                st.metric("Interval coverage", f"{bt['coverage']:.1%}")
+                st.metric("Mean interval width", f"{bt['mean_interval_width']:.4g}")
+                st.caption(f"{bt.get('n_inside', 0)} held-out points fell inside the stated interval.")
         except Exception as e:
             st.error(str(e))
+
+    from ui.method_panels import render_forecast_methods
+    render_forecast_methods(df, series_col)
 
 
 def page_domaining():

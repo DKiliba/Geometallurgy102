@@ -183,10 +183,25 @@ class FeatureEngineer:
         self.applied.append(name)
         return self
 
-    def scale_columns(self, columns: list[str], method: str = "standard") -> "FeatureEngineer":
+    def scale_columns(self, columns: list[str], method: str = "standard", group_col: str | None = None) -> "FeatureEngineer":
         from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-        scaler = MinMaxScaler() if method == "minmax" else StandardScaler()
+        method = method.lower()
+        if method == "robust":
+            from modules.danalytica_methods import robust_scale_columns
+
+            present = [c for c in columns if c in self.df.columns]
+            if not present:
+                return self
+            scaled, added = robust_scale_columns(self.df, present, group_col=group_col)
+            self.df = scaled
+            self.applied.extend(added)
+            return self
+        if method == "minmax":
+            scaler = MinMaxScaler()
+        else:
+            scaler = StandardScaler()
+            method = "standard"
         present = [c for c in columns if c in self.df.columns]
         if not present:
             return self
@@ -195,6 +210,17 @@ class FeatureEngineer:
             name = f"{col}_{method}"
             self.df[name] = scaled[:, i]
             self.applied.append(name)
+        return self
+
+    def add_transformed_column(self, column: str, method: str) -> "FeatureEngineer":
+        from modules.danalytica_methods import transform_column
+
+        if column not in self.df.columns:
+            return self
+        result = transform_column(self.df[column], method)
+        name = f"{column}_{result['method'].replace('-', '_')}"
+        self.df[name] = result["values"]
+        self.applied.append(name)
         return self
 
     def add_difference(self, column: str, relative: bool = False) -> "FeatureEngineer":

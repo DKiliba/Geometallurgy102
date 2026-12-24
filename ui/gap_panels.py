@@ -234,7 +234,7 @@ def render_feature_engineering_gaps(df: pd.DataFrame) -> None:
     st.caption("Scaling does not remove skew. A skewed column still needs a transform such as log or Box-Cox.")
     if numeric:
         scale_cols = st.multiselect("Columns to scale", numeric, default=numeric[: min(4, len(numeric))], key="scale_cols")
-        scale_method = st.radio("Scaler", ["standard", "minmax"], horizontal=True, key="scale_method")
+        scale_method = st.radio("Scaler", ["standard", "minmax", "robust"], horizontal=True, key="scale_method")
         skewed = [c for c in scale_cols if abs(column_skew(df[c])) >= 1]
         if skewed:
             st.warning("Skewed columns: " + ", ".join(skewed) + ". Scaling will not fix that skew.")
@@ -298,10 +298,10 @@ def ml_preprocessor_controls():
     """Items 9 and 10: scaler choice and when not to scale. Defaults keep the current scaled pipeline."""
     scaler = st.radio(
         "Numeric scaler",
-        ["Standardize", "Min-max"],
+        ["Standardize", "Min-max", "Robust"],
         horizontal=True,
         key="_ml_scaler_choice",
-        help="Scaling does not remove skew. Transform a skewed column before relying on a scaled linear model.",
+        help="Scaling does not remove skew. Transform a skewed column before relying on a scaled linear model. Robust scaling uses the median and IQR.",
     )
     skip = st.checkbox(
         "Skip scaling for trees, forests, Naive Bayes, and gradient boosting",

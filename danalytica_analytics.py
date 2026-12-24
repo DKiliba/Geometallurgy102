@@ -575,6 +575,12 @@ def page_data_upload_cleaning():
         else:
             st.info("No numeric columns available for outlier detection.")
 
+        try:
+            from ui.method_panels import render_cleaning_methods
+            render_cleaning_methods(st.session_state.processed_df)
+        except Exception as method_exc:
+            st.warning(f"Additional cleaning methods could not be shown: {method_exc}")
+
         # Type Conversion
         st.markdown("### Convert Data Types")
         conv_col = st.selectbox("Column", ["<Select>"] + st.session_state.processed_df.columns.tolist())
@@ -3482,6 +3488,11 @@ def page_statistics():
         
         # Tip at bottom
         st.info("💡 **Tip**: Use the sidebar to set your time aggregation level. All visualizations, statistics, and ML respect it.")
+        try:
+            from ui.method_panels import render_statistics_descriptive_methods
+            render_statistics_descriptive_methods(df)
+        except Exception as method_exc:
+            st.warning(f"Modified z-score could not be shown: {method_exc}")
 
     # TAB 2: CORRELATION ANALYSIS
     with tabs[1]:
@@ -3649,6 +3660,14 @@ def page_statistics():
                     return
                 group_var = st.selectbox("Grouping variable (2 groups)", cat_cols)
             
+            try:
+                preview_groups = [g for _, g in df[[numeric_var, group_var]].dropna().groupby(group_var)[numeric_var]]
+                if len(preview_groups) >= 2:
+                    from modules.danalytica_methods import levene_spread_check
+                    preview = levene_spread_check(*preview_groups[:2] if test_type != "ANOVA (one-way)" else preview_groups, center="median")
+                    st.caption(f"Levene spread check before the test: p-value {preview['p_value']:.4g}. {preview['advice']}")
+            except Exception:
+                pass
             if st.button("Run Test", type="primary"):
                 try:
                     grouped = df[[numeric_var, group_var]].dropna().groupby(group_var)[numeric_var]
@@ -3700,6 +3719,8 @@ def page_statistics():
                         fig = px.box(df, x=group_var, y=numeric_var, color=group_var,
                                    title=f"Distribution Comparison: {numeric_var} by {group_var}")
                         st.plotly_chart(fig, use_container_width=True)
+                        from ui.method_panels import render_hypothesis_followups
+                        render_hypothesis_followups(df, test_type, numeric_var, group_var, groups)
                         
                 except Exception as e:
                     st.error(f"❌ Test failed: {str(e)}")
@@ -3715,6 +3736,14 @@ def page_statistics():
                     return
                 group_var = st.selectbox("Grouping variable", cat_cols)
             
+            try:
+                preview_groups = [g for _, g in df[[numeric_var, group_var]].dropna().groupby(group_var)[numeric_var]]
+                if len(preview_groups) >= 2:
+                    from modules.danalytica_methods import levene_spread_check
+                    preview = levene_spread_check(*preview_groups, center="median")
+                    st.caption(f"Levene spread check before the test: p-value {preview['p_value']:.4g}. {preview['advice']}")
+            except Exception:
+                pass
             if st.button("Run Test", type="primary"):
                 try:
                     grouped = df[[numeric_var, group_var]].dropna().groupby(group_var)[numeric_var]
@@ -3767,6 +3796,8 @@ def page_statistics():
                         # Format to 4 decimal places
                         group_stats = group_stats.applymap(lambda x: f"{x:.4f}" if isinstance(x, (int, float)) else x)
                         st.dataframe(group_stats, use_container_width=True)
+                        from ui.method_panels import render_hypothesis_followups
+                        render_hypothesis_followups(df, test_type, numeric_var, group_var, groups)
                         
                 except Exception as e:
                     st.error(f"❌ Test failed: {str(e)}")
@@ -4055,9 +4086,19 @@ def page_statistics():
                                   labels=dict(color="Count"),
                                   title=f"Contingency Table: {var1} vs {var2}")
                     st.plotly_chart(fig, use_container_width=True)
+                    from ui.method_panels import render_hypothesis_followups
+                    render_hypothesis_followups(
+                        df, test_type, chi2=chi2, contingency=contingency_table, expected=expected
+                    )
                     
                 except Exception as e:
                     st.error(f"❌ Test failed: {str(e)}")
+
+        try:
+            from ui.method_panels import render_hypothesis_extra_tests
+            render_hypothesis_extra_tests(df)
+        except Exception as method_exc:
+            st.warning(f"Additional hypothesis tests could not be shown: {method_exc}")
 
     # TAB 4: NORMALITY & MOMENTS
     with tabs[3]:
@@ -4100,7 +4141,7 @@ def page_statistics():
             with col3:
                 transform = st.selectbox(
                     "Apply Transformations",
-                    ["None", "Log", "Square Root", "Box-Cox"]
+                    ["None", "Log", "Square Root", "Box-Cox", "Yeo-Johnson", "Quantile normal", "Quantile uniform"]
                 )
             
             # Apply transformation
@@ -4115,6 +4156,12 @@ def page_statistics():
                     x_transformed, _ = boxcox(x[x > 0])
                 except:
                     st.warning("Box-Cox transformation requires positive values")
+            elif transform in ("Yeo-Johnson", "Quantile normal", "Quantile uniform"):
+                from modules.danalytica_methods import transform_column
+                method_key = {"Yeo-Johnson": "yeo-johnson", "Quantile normal": "quantile-normal", "Quantile uniform": "quantile-uniform"}[transform]
+                transformed = transform_column(x, method_key)
+                x_transformed = transformed["values"].dropna()
+                st.caption(transformed["note"])
             
             # Comprehensive Statistics
             st.markdown("---")
@@ -4388,6 +4435,11 @@ def page_statistics():
                 """)
         
         st.info("💡 **Tip**: Use the sidebar to set your time aggregation level. All visualizations, statistics, and ML respect it. 🚀")
+        try:
+            from ui.method_panels import render_transform_methods
+            render_transform_methods(df, col)
+        except Exception as method_exc:
+            st.warning(f"Additional transforms could not be shown: {method_exc}")
 
     # TAB 5: OLS REGRESSION
     with tabs[4]:
@@ -4623,6 +4675,8 @@ def page_statistics():
                     - Consider interaction terms or transformations
                     - Validate model on test data
                     """)
+                from ui.method_panels import render_ols_extra_diagnostics
+                render_ols_extra_diagnostics(model)
                 
             except Exception as e:
                 st.error(f"❌ OLS Regression failed: {str(e)}")
@@ -4649,6 +4703,12 @@ def page_statistics():
                 except:
                     pass
         
+        try:
+            from ui.method_panels import render_statistics_timeseries_methods
+            render_statistics_timeseries_methods(df)
+        except Exception as method_exc:
+            st.warning(f"ACF and PACF could not be shown: {method_exc}")
+
         if not date_cols:
             st.warning("⚠️ No datetime columns detected. Please ensure your dataset has a time/date column.")
             st.info("💡 **Tip**: Convert your date column to datetime format in the Data Cleaning section.")
@@ -5821,6 +5881,11 @@ def page_ml():
     # Feature/Target selection
     cols = df.columns.tolist()
     target = st.selectbox("Target variable", cols, key="_ml_target")
+    try:
+        from ui.method_panels import render_ml_feature_ranking
+        render_ml_feature_ranking(df, target)
+    except Exception as method_exc:
+        st.warning(f"Feature ranking could not be shown: {method_exc}")
     features = st.multiselect("Feature columns", [c for c in cols if c != target], default=[c for c in cols if c != target][:min(5, len(cols)-1)], key="_ml_features")
     test_size = st.slider("Test size (fraction)", min_value=0.1, max_value=0.5, value=0.2, step=0.05)
     random_state = st.number_input("Random state", min_value=0, max_value=10000, value=42, step=1)
@@ -5845,7 +5910,7 @@ def page_ml():
 
     hole_column = guess_hole_column([c for c in df.columns if c != target])
     east_guess, north_guess = guess_coordinates([c for c in df.columns if c not in features and c != target] or df.columns)
-    split_options = ["Random split", "Group holdout"]
+    split_options = ["Random split", "Group holdout", "Group k-fold"]
     if hole_column:
         split_options.append("Hole holdout")
     if east_guess and north_guess:
@@ -5873,6 +5938,9 @@ def page_ml():
     group_column = None
     if strategy == "Group holdout":
         group_column = st.selectbox("Group column", [c for c in df.columns if c != target], key="_ml_group_col")
+    if strategy == "Group k-fold":
+        group_column = st.selectbox("Group column", [c for c in df.columns if c != target], key="_ml_group_kfold_col")
+        st.caption("Group k-fold keeps every row of a group in one fold. The comparison below uses the last fold as the holdout; the panel under the table reports every fold.")
 
     X = df[features].copy()
     y = y_raw.copy()
@@ -5889,6 +5957,11 @@ def page_ml():
     elif strategy == "Group holdout" and group_column:
         from modules.gap_ml_tools import group_holdout_split
         train_idx, test_idx = group_holdout_split(df.loc[X.index], group_column, test_fraction=test_size)
+        group_indices = (train_idx, test_idx)
+        mask = None
+    elif strategy == "Group k-fold" and group_column:
+        from modules.danalytica_methods import group_kfold_holdout_indices
+        train_idx, test_idx = group_kfold_holdout_indices(df.loc[X.index], group_column)
         group_indices = (train_idx, test_idx)
         mask = None
     else:
@@ -5926,23 +5999,29 @@ def page_ml():
     num_feats = X.select_dtypes(include=np.number).columns.tolist()
     cat_feats = [c for c in X.columns if c not in num_feats]
     try:
-        from sklearn.preprocessing import MinMaxScaler
+        from sklearn.preprocessing import MinMaxScaler, RobustScaler
         from ui.gap_panels import TREE_LIKE_MODELS, ml_preprocessor_controls
+        from ui.method_panels import ml_missing_indicator_control
         scaler_choice, skip_tree_scale = ml_preprocessor_controls()
+        add_missing_indicators = ml_missing_indicator_control()
     except Exception:
         MinMaxScaler = None
+        RobustScaler = None
         TREE_LIKE_MODELS = set()
         scaler_choice, skip_tree_scale = "Standardize", False
+        add_missing_indicators = False
 
     scaler = StandardScaler()
     if scaler_choice == "Min-max" and MinMaxScaler is not None:
         scaler = MinMaxScaler()
+    elif scaler_choice == "Robust" and RobustScaler is not None:
+        scaler = RobustScaler()
     num_transformer = Pipeline(steps=[
-        ("imputer", SimpleImputer(strategy="median")),
+        ("imputer", SimpleImputer(strategy="median", add_indicator=add_missing_indicators)),
         ("scaler", scaler)
     ])
     num_transformer_unscaled = Pipeline(steps=[
-        ("imputer", SimpleImputer(strategy="median")),
+        ("imputer", SimpleImputer(strategy="median", add_indicator=add_missing_indicators)),
     ])
     cat_transformer = Pipeline(steps=[
         ("imputer", SimpleImputer(strategy="most_frequent")),
@@ -6077,7 +6156,9 @@ def page_ml():
                 acc = accuracy_score(y_test, y_pred)
                 # F1 macro
                 f1 = f1_score(y_test, y_pred, average='macro', zero_division=0)
-                metrics_dict = {"Model": name, "Accuracy": acc, "F1": f1}
+                from modules.danalytica_methods import classification_balanced_accuracy
+                balanced = classification_balanced_accuracy(y_test, y_pred)
+                metrics_dict = {"Model": name, "Accuracy": acc, "Balanced accuracy": balanced, "F1": f1}
                 score_for_rank = acc
             results.append(metrics_dict)
             trained_models[name] = pipe
@@ -6103,6 +6184,8 @@ def page_ml():
     st.session_state.label_encoder = le
     st.session_state.ml_validation_strategy = ml_split_context["strategy"]
     st.caption(f"The table is the {ml_split_context['strategy']} score, not a fit on every row.")
+    if task != "regression":
+        st.caption("Balanced accuracy is the average recall across classes, so a model that ignores a rare class cannot look strong on accuracy alone.")
     if task != "regression":
         st.session_state.ml_holdout = {
             "strategy": ml_split_context["strategy"],
@@ -6761,6 +6844,8 @@ def page_ml():
             st.markdown("---")
             st.subheader("SHAP")
             st.caption("A SHAP value is how much that feature moved this prediction away from the average prediction. Positive raises the prediction. Negative lowers it.")
+            from ui.method_panels import shap_background_controls, build_shap_background
+            shap_bg_choice = shap_background_controls(task)
             if st.button("Calculate SHAP", type="primary", key="ml_calculate_shap"):
                 try:
                     from modules.shap_explain import compute_shap, shap_summary_figure
@@ -6772,8 +6857,12 @@ def page_ml():
                     if hasattr(transformed, "toarray"):
                         transformed = transformed.toarray()
                     names = list(pre.get_feature_names_out())
-                    result = compute_shap(est, np.asarray(transformed, dtype=float), names)
+                    y_bg = y_test.loc[sample.index] if hasattr(y_test, "loc") else None
+                    background = build_shap_background(shap_bg_choice, np.asarray(transformed, dtype=float), y_bg, transformed.shape[1])
+                    result = compute_shap(est, np.asarray(transformed, dtype=float), names, background=background)
                     st.success(f"{result['method']} on {result['rows']} holdout rows.")
+                    st.metric("SHAP base value", f"{result['base_value']:.4g}")
+                    st.caption(f"Background: {shap_bg_choice}, {result['background_rows']} row(s). The base value is the prediction on that background.")
                     st.dataframe(result["table"], use_container_width=True, hide_index=True)
                     chart = result["table"].head(15).iloc[::-1]
                     fig_bar = px.bar(
@@ -6978,6 +7067,8 @@ def page_ml():
         render_ml_plot_gaps(df, target, features, task)
         from ui.gap_panels import render_ml_validation_and_models
         render_ml_validation_and_models(df, target, features, task)
+        from ui.method_panels import render_ml_group_kfold
+        render_ml_group_kfold(df, target, features, task)
     except Exception as gap_exc:
         st.warning(f"Machine learning checks could not be shown: {gap_exc}")
     

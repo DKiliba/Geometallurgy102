@@ -58,11 +58,17 @@ def forecast_exponential_smoothing(
         seasonal_periods=seasonal_periods or 12,
     )
     fit = model.fit(optimized=True)
-    pred = fit.forecast(horizon)
+    pred = np.asarray(fit.forecast(horizon), dtype=float)
+    resid = np.asarray(fit.resid, dtype=float)
+    resid = resid[np.isfinite(resid)]
+    scale = float(np.std(resid, ddof=1)) if len(resid) > 1 else 0.0
+    half_width = 1.96 * scale
 
     return {
         "method": "ExponentialSmoothing",
         "forecast": pred.tolist(),
+        "lower": (pred - half_width).tolist(),
+        "upper": (pred + half_width).tolist(),
         "index": list(range(len(y), len(y) + horizon)),
         "history": y.tolist(),
         "seasonal_periods": seasonal_periods,
@@ -88,6 +94,11 @@ def backtest_forecast(
     predicted = np.array(result["forecast"][:horizon])
     mae = float(np.mean(np.abs(actual.values - predicted)))
     rmse = float(np.sqrt(np.mean((actual.values - predicted) ** 2)))
+    lower = np.array(result.get("lower", predicted), dtype=float)[:horizon]
+    upper = np.array(result.get("upper", predicted), dtype=float)[:horizon]
+    from modules.danalytica_methods import forecast_interval_coverage
+
+    coverage = forecast_interval_coverage(actual.values, lower, upper)
 
     return {
         "method": method,
@@ -95,4 +106,9 @@ def backtest_forecast(
         "rmse": rmse,
         "actual": actual.tolist(),
         "predicted": predicted.tolist(),
+        "lower": lower.tolist(),
+        "upper": upper.tolist(),
+        "coverage": coverage["coverage"],
+        "n_inside": coverage["n_inside"],
+        "mean_interval_width": coverage["mean_width"],
     }
