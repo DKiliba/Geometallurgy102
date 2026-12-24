@@ -94,10 +94,29 @@ try:
 except ImportError:
     COMPREHENSIVE_PAGES_AVAILABLE = False
 
-from ui.theme import inject_streamlit_theme, render_app_header, render_page_intro, apply_plotly_theme, install_plotly_defaults
+from ui.theme import (
+    inject_streamlit_theme,
+    render_app_header,
+    render_page_intro,
+    apply_plotly_theme,
+    install_plotly_defaults,
+    ensure_chart_height,
+)
 from ui.chart_export import render_plot_downloads
 
 inject_streamlit_theme()
+
+# Other modules call streamlit.plotly_chart directly. Patch the shared
+# function so a figure with no height is not drawn in the collapsed box.
+_streamlit_plotly_chart = st.plotly_chart
+
+
+def _plotly_chart_readable(figure_or_data, *args, **kwargs):
+    ensure_chart_height(figure_or_data)
+    return _streamlit_plotly_chart(figure_or_data, *args, **kwargs)
+
+
+st.plotly_chart = _plotly_chart_readable
 
 
 # Import our enhanced styling and features
@@ -6425,6 +6444,7 @@ def page_ml():
                 
                 # Display chart with proper validation
                 if fig_importance is not None:
+                    fig_importance.update_layout(height=max(420, 32 * len(importance_df)))
                     st.plotly_chart(fig_importance, use_container_width=True, key="regression_feature_importance")
                 else:
                     st.error("Unable to generate feature importance visualization")
@@ -6550,6 +6570,7 @@ def page_ml():
                             st.info(f"The interaction plot was not drawn: {exc}")
                     
                     if fig_interaction is not None:
+                        fig_interaction.update_layout(height=520 if num_features == 2 else 640)
                         st.plotly_chart(fig_interaction, use_container_width=True)
                     
                     # Show correlations. Text columns such as hole IDs cannot be correlated.
@@ -7152,6 +7173,7 @@ def page_ml():
                 
                 # Display chart with proper validation
                 if fig_importance is not None:
+                    fig_importance.update_layout(height=max(420, 32 * len(importance_df)))
                     st.plotly_chart(fig_importance, use_container_width=True, key="classification_feature_importance")
                 else:
                     st.error("Unable to generate feature importance visualization")

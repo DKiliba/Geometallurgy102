@@ -81,8 +81,30 @@ PLOTLY_LAYOUT = {
 }
 
 
+DEFAULT_CHART_HEIGHT = 480
+
+
+def ensure_chart_height(fig, height: int = DEFAULT_CHART_HEIGHT):
+    """Give a Plotly figure an explicit height when it does not have one.
+
+    Streamlit 1.28 renders st.plotly_chart in an inline-block box. With
+    use_container_width it copies the container width onto the figure and
+    leaves height unset. Plotly then sizes the figure to that box. The box
+    has already collapsed to its padding, so the chart is drawn about 26 px
+    tall and the axes and points are not visible. A figure height makes
+    Plotly set a real pixel size on the chart.
+    """
+    layout = getattr(fig, "layout", None)
+    if layout is None:
+        return fig
+    if not getattr(layout, "height", None):
+        fig.update_layout(height=int(height))
+    return fig
+
+
 def apply_plotly_theme(fig):
     """Apply the DANALYTICA chart theme to a Plotly figure."""
+    ensure_chart_height(fig)
     fig.update_layout(**PLOTLY_LAYOUT)
     fig.update_xaxes(
         tickfont=dict(color=AXIS_COLOR, size=12),
@@ -124,6 +146,7 @@ def install_plotly_defaults() -> None:
         zerolinecolor="#CBD5E1",
     )
     layout = go.Layout(
+        height=480,
         font=dict(family="Segoe UI, sans-serif", color=AXIS_COLOR, size=13),
         paper_bgcolor="#FFFFFF",
         plot_bgcolor="#F8FAFC",
