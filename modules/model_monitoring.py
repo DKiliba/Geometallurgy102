@@ -11,12 +11,23 @@ from scipy import stats
 
 def population_stability_index(expected: pd.Series, actual: pd.Series, n_bins: int = 10) -> float:
     """PSI for drift detection."""
-    exp = expected.dropna()
-    act = actual.dropna()
-    if len(exp) < n_bins or len(act) < n_bins:
+    exp = pd.to_numeric(expected, errors="coerce").astype(float).dropna()
+    act = pd.to_numeric(actual, errors="coerce").astype(float).dropna()
+    sample_size = min(len(exp), len(act))
+    if sample_size < 2:
         return np.nan
 
-    bins = np.linspace(min(exp.min(), act.min()), max(exp.max(), act.max()), n_bins + 1)
+    # Ten equal-width bins need a longer sample. A short table still gets a
+    # PSI value, and a chart, by using fewer bins.
+    bins_used = min(max(int(n_bins), 2), max(2, sample_size // 2))
+    low = min(float(exp.min()), float(act.min()))
+    high = max(float(exp.max()), float(act.max()))
+    if not np.isfinite(low) or not np.isfinite(high):
+        return np.nan
+    if low == high:
+        return 0.0
+
+    bins = np.linspace(low, high, bins_used + 1)
     exp_hist, _ = np.histogram(exp, bins=bins)
     act_hist, _ = np.histogram(act, bins=bins)
 

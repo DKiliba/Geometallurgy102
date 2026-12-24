@@ -93,7 +93,7 @@ def page_workflow_templates():
     for i, tmpl in enumerate(templates):
         with cols[i % 2]:
             full = get_template(tmpl["id"])
-            with st.container(border=True):
+            with st.container():
                 st.subheader(full["title"])
                 st.caption(full["description"])
                 for step in full["steps"]:
@@ -679,22 +679,51 @@ def page_spatial_ml():
         return
 
     cols = df.columns.tolist()
-    x_col = st.selectbox("X coordinate", [c for c in cols if c.lower() in ("x", "east", "easting")] or cols)
-    y_col = st.selectbox("Y coordinate", [c for c in cols if c.lower() in ("y", "north", "northing")] or cols)
-    value_col = st.selectbox("Value column", df.select_dtypes(include=np.number).columns.tolist())
+    numeric_cols = df.select_dtypes(include=np.number).columns.tolist()
+    x_choices = [c for c in cols if c.lower() in ("x", "east", "easting")] or numeric_cols or cols
+    y_choices = [c for c in cols if c.lower() in ("y", "north", "northing")] or numeric_cols or cols
+    x_col = st.selectbox("X coordinate", x_choices)
+    y_index = 1 if y_choices == x_choices and len(y_choices) > 1 else 0
+    y_col = st.selectbox("Y coordinate", y_choices, index=y_index)
+    value_col = st.selectbox("Value column", numeric_cols or cols)
     n_neighbors = st.slider("Neighborhood size", 3, 20, 5)
 
+    def _numeric_coordinates() -> bool:
+        x_ok = pd.to_numeric(df[x_col], errors="coerce").notna().sum() >= 2
+        y_ok = pd.to_numeric(df[y_col], errors="coerce").notna().sum() >= 2
+        if x_ok and y_ok:
+            return True
+        st.error("X and Y coordinates need numeric columns. Text columns such as hole IDs cannot be used as coordinates.")
+        return False
+
     if st.button("Add Spatial Features", type="primary"):
-        enriched = add_spatial_features(df, x_col, y_col, value_col, n_neighbors)
-        st.session_state.processed_df = enriched
-        st.success("Added local_mean and local_std spatial features")
+        if _numeric_coordinates():
+            located = df[[x_col, y_col]].apply(pd.to_numeric, errors="coerce").dropna()
+            if len(located) < n_neighbors + 1:
+                st.error(
+                    f"Spatial features need more than {n_neighbors} rows with numeric coordinates. "
+                    "Lower the neighborhood size or choose coordinate columns with more rows."
+                )
+            else:
+                try:
+                    enriched = add_spatial_features(df, x_col, y_col, value_col, n_neighbors)
+                except Exception:
+                    st.error("Spatial features could not be added from the selected columns.")
+                else:
+                    st.session_state.processed_df = enriched
+                    st.success("Added local_mean and local_std spatial features")
 
     if st.button("Create Spatial Blocks for CV"):
-        blocks = spatial_block_cv_groups(df, x_col, y_col, n_blocks=5)
-        out = df.copy()
-        out["spatial_block"] = blocks
-        st.session_state.processed_df = out
-        st.success("Added `spatial_block` column for block cross-validation")
+        if _numeric_coordinates():
+            try:
+                blocks = spatial_block_cv_groups(df, x_col, y_col, n_blocks=5)
+            except Exception:
+                st.error("Spatial blocks could not be created from the selected coordinates.")
+            else:
+                out = df.copy()
+                out["spatial_block"] = blocks
+                st.session_state.processed_df = out
+                st.success("Added `spatial_block` column for block cross-validation")
 
 
 def page_mass_balance():
@@ -705,11 +734,12 @@ def page_mass_balance():
         return
 
     cols = df.columns.tolist()
+    mass_choices = df.select_dtypes(include=np.number).columns.tolist() or cols
     st.caption("The balance check compares mass flows. Feed tonnes should equal concentrate tonnes plus tail tonnes. Do not put grades in these three boxes.")
     c1, c2, c3 = st.columns(3)
-    feed = c1.selectbox("Feed mass", cols)
-    conc = c2.selectbox("Concentrate mass", cols)
-    tail = c3.selectbox("Tail mass", cols)
+    feed = c1.selectbox("Feed mass", mass_choices)
+    conc = c2.selectbox("Concentrate mass", mass_choices, index=min(1, len(mass_choices) - 1))
+    tail = c3.selectbox("Tail mass", mass_choices, index=min(2, len(mass_choices) - 1))
     tolerance = st.slider("Tolerance (%)", 0.5, 10.0, 2.0)
 
     if st.button("Run Mass Balance Check", type="primary"):
@@ -727,27 +757,33 @@ def page_mass_balance():
     st.markdown("---")
     st.subheader("Recovery from feed, concentrate and tail grades")
     st.caption("Choose grade columns. Metal recovery is concentrate grade times mass pull, divided by feed grade.")
-    g1, g2, g3 = st.columns(3)
-    feed_grade = g1.selectbox("Feed grade", cols, key="mb_feed_grade")
-    conc_grade = g2.selectbox("Concentrate grade", cols, key="mb_conc_grade")
-    tail_grade = g3.selectbox("Tail grade", cols, key="mb_tail_grade")
-    if st.button("Calculate recovery from grades"):
-        try:
-            balance = two_product_balance(df[feed_grade], df[conc_grade], df[tail_grade])
-            out = df.copy()
-            out["mass_pull_pct"] = balance["mass_pull_pct"].to_numpy()
-            out["calculated_recovery"] = balance["recovery_pct"].to_numpy()
-            out.loc[balance["impossible_grade"].to_numpy(), "calculated_recovery"] = np.nan
-            st.session_state.processed_df = out
-            impossible = int(balance["impossible_grade"].sum())
-            if impossible:
-                st.warning(f"{impossible} rows have an impossible grade set: concentrate below feed, tail above feed, or concentrate equal to tail. Those recoveries are left blank.")
-            valid = out["calculated_recovery"].dropna()
-            if len(valid):
-                st.metric("Median metal recovery %", f"{valid.median():.2f}")
-            st.dataframe(out[[feed_grade, conc_grade, tail_grade, "mass_pull_pct", "calculated_recovery"]].head(20), use_container_width=True)
-        except Exception as e:
-            st.error(str(e))
+    grade_choices = df.select_dtypes(include=np.number).columns.tolist()
+    if not grade_choices:
+        st.info("Recovery from grades needs numeric grade columns.")
+    else:
+        g1, g2, g3 = st.columns(3)
+        feed_grade = g1.selectbox("Feed grade", grade_choices, key="mb_feed_grade")
+        conc_grade = g2.selectbox("Concentrate grade", grade_choices, index=min(1, len(grade_choices) - 1), key="mb_conc_grade")
+        tail_grade = g3.selectbox("Tail grade", grade_choices, index=min(2, len(grade_choices) - 1), key="mb_tail_grade")
+        if st.button("Calculate recovery from grades"):
+            try:
+                balance = two_product_balance(df[feed_grade], df[conc_grade], df[tail_grade])
+                out = df.copy()
+                out["mass_pull_pct"] = balance["mass_pull_pct"].to_numpy()
+                out["calculated_recovery"] = balance["recovery_pct"].to_numpy()
+                out.loc[balance["impossible_grade"].to_numpy(), "calculated_recovery"] = np.nan
+                st.session_state.processed_df = out
+                impossible = int(balance["impossible_grade"].sum())
+                if impossible:
+                    st.warning(f"{impossible} rows have an impossible grade set: concentrate below feed, tail above feed, or concentrate equal to tail. Those recoveries are left blank.")
+                valid = out["calculated_recovery"].dropna()
+                if len(valid):
+                    st.metric("Median metal recovery %", f"{valid.median():.2f}")
+                else:
+                    st.info("No row had a usable feed, concentrate, and tail grade set.")
+                st.dataframe(out[[feed_grade, conc_grade, tail_grade, "mass_pull_pct", "calculated_recovery"]].head(20), use_container_width=True)
+            except Exception:
+                st.error("Recovery could not be calculated from the selected grade columns.")
 
 
 def page_model_monitoring():
@@ -774,8 +810,14 @@ def page_model_monitoring():
         drifted = report[report["drift_detected"]]
         if not drifted.empty:
             st.warning(f"Drift detected in {len(drifted)} features")
-        fig = px.bar(report, x="feature", y="psi", color="severity", title="PSI by Feature")
-        st.plotly_chart(fig, use_container_width=True)
+        psi_values = pd.to_numeric(report["psi"], errors="coerce") if not report.empty else pd.Series(dtype=float)
+        if psi_values.notna().any():
+            plot_df = report.loc[psi_values.notna()].copy()
+            fig = px.bar(plot_df, x="feature", y="psi", color="severity", title="PSI by Feature")
+            fig.update_yaxes(rangemode="tozero")
+            st.plotly_chart(fig, use_container_width=True)
+        else:
+            st.info("PSI could not be calculated. Each feature needs at least two numeric rows in the reference sample and the current table.")
 
     st.markdown("---")
     st.subheader("Performance Decay")

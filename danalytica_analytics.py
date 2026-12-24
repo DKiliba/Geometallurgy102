@@ -310,10 +310,10 @@ def page_data_upload_cleaning():
             st.session_state.uploaded_file_token = token
             st.session_state.prep_recipe_steps = []
             st.session_state.recipe_join_tables = {}
-            st.success(f"Loaded {uploaded_file.name}.")
-            data_exists = True
-            if COMPREHENSIVE_PAGES_AVAILABLE:
-                render_data_profile_panel(df, expanded=True)
+            # Sidebar is drawn before this page stores the table, so rerun
+            # once the new file is in session. Otherwise the sidebar still
+            # says no dataset is loaded.
+            st.rerun()
         else:
             data_exists = st.session_state.df is not None
     
@@ -11214,9 +11214,14 @@ def page_geostrata_pro():
             )
         
         with col2:
+            # Both boxes default to the first numeric column unless Y starts
+            # on the next column. The same column on both axes labels the
+            # chart "Y Coordinate" twice and draws a diagonal line.
+            y_index = 1 if len(numeric_cols) > 1 else 0
             y_col = st.selectbox(
                 "📍 Y Coordinate Column",
                 numeric_cols,
+                index=y_index,
                 key="geostrata_y",
                 help="Select column containing Y coordinates (e.g., Northing, Latitude)"
             )
@@ -11314,10 +11319,13 @@ def page_geostrata_pro():
                             color=variable_cols[0],
                             size_max=10,
                             title=f"Spatial Distribution of {variable_cols[0]}",
-                            labels={x_col: "X Coordinate", y_col: "Y Coordinate"},
                             color_continuous_scale="viridis"
                         )
-                        fig.update_layout(height=500)
+                        fig.update_layout(
+                            height=500,
+                            xaxis_title=f"X Coordinate ({x_col})",
+                            yaxis_title=f"Y Coordinate ({y_col})",
+                        )
                         st.plotly_chart(fig, use_container_width=True)
                     else:
                         # Multiple variables - subplot grid

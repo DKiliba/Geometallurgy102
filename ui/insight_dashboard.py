@@ -35,6 +35,65 @@ def _numeric(series: pd.Series) -> pd.Series:
     return pd.to_numeric(series, errors="coerce")
 
 
+def _chart_series(series: pd.Series) -> tuple[pd.Series, list[str] | None]:
+    """Numeric values for plotting. Text columns become category codes."""
+    numeric = pd.to_numeric(series, errors="coerce")
+    observed = int(series.notna().sum())
+    if observed == 0 or int(numeric.notna().sum()) >= max(1, (observed + 1) // 2):
+        return numeric, None
+    text = series.astype("string")
+    codes, uniques = pd.factorize(text, sort=True)
+    values = pd.Series(codes.astype(float), index=series.index)
+    values[text.isna() | (codes < 0)] = np.nan
+    return values, [str(item) for item in uniques]
+
+
+def _category_ticks(labels: list[str]) -> dict:
+    return {
+        "tickmode": "array",
+        "tickvals": list(range(len(labels))),
+        "ticktext": labels,
+    }
+
+
+def _label_category_axes(
+    fig: go.Figure,
+    chart_type: str,
+    target_labels: list[str] | None,
+    variable_labels: list[str] | None,
+) -> go.Figure:
+    if not target_labels and not variable_labels:
+        return fig
+    special = {
+        "2D Polynomial Regression",
+        "Cumulative Distribution",
+        "Cumulative Frequency",
+        "Density Heatmap",
+        "Q-Q Plot",
+    }
+    if chart_type not in special:
+        if chart_type == "Histogram":
+            if target_labels:
+                fig.update_xaxes(**_category_ticks(target_labels))
+        else:
+            if target_labels:
+                fig.update_yaxes(secondary_y=False, **_category_ticks(target_labels))
+            if variable_labels:
+                fig.update_yaxes(secondary_y=True, **_category_ticks(variable_labels))
+        return fig
+    if chart_type in {"2D Polynomial Regression", "Density Heatmap", "Q-Q Plot"}:
+        if variable_labels:
+            fig.update_xaxes(**_category_ticks(variable_labels))
+        if target_labels:
+            fig.update_yaxes(**_category_ticks(target_labels))
+        return fig
+    if target_labels:
+        fig.update_layout(xaxis=_category_ticks(target_labels))
+    if variable_labels:
+        fig.update_layout(xaxis2=_category_ticks(variable_labels))
+    return fig
+
+
 def parameter_statistics(df: pd.DataFrame, target: str, features: list[str]) -> pd.DataFrame:
     """One row per parameter: the target, then every ML feature."""
     rows = []
@@ -124,10 +183,14 @@ def _dual_axes(fig, target_name: str, variable_name: str, compact: bool = False)
 
 
 def _paired_frame(index, target_values: pd.Series, variable_values: pd.Series) -> pd.DataFrame:
+    target, _ = _chart_series(pd.Series(target_values))
+    variable, _ = _chart_series(pd.Series(variable_values))
+    target.index = pd.Index(index)
+    variable.index = pd.Index(index)
     return pd.DataFrame({
         "x": index,
-        "target": _numeric(target_values),
-        "variable": _numeric(variable_values),
+        "target": target.to_numpy(),
+        "variable": variable.to_numpy(),
     }).dropna()
 
 
@@ -400,23 +463,30 @@ def build_pair_chart(
     poly_degree: int = 2,
 ) -> tuple[go.Figure, str | None]:
     """Chart of the target and one variable. Returns the figure and an optional fit note."""
+    _, target_labels = _chart_series(pd.Series(target_values))
+    _, variable_labels = _chart_series(pd.Series(variable_values))
     frame = _paired_frame(index, target_values, variable_values)
     title = f"{target_name} and {variable_name}"
     if frame.empty:
         fig = _style_figure(go.Figure(), f"{chart_type}: {title}", compact=compact)
-        fig.add_annotation(text="No paired numeric observations.", showarrow=False)
+        fig.add_annotation(text="No paired observations.", showarrow=False)
         return fig, None
 
     if chart_type == "2D Polynomial Regression":
-        return _polynomial_chart(frame, target_name, variable_name, poly_degree, compact)
+        fig, note = _polynomial_chart(frame, target_name, variable_name, poly_degree, compact)
+        return _label_category_axes(fig, chart_type, target_labels, variable_labels), note
     if chart_type == "Cumulative Distribution":
-        return _distribution_chart(frame, target_name, variable_name, compact, as_probability=True)
+        fig, note = _distribution_chart(frame, target_name, variable_name, compact, as_probability=True)
+        return _label_category_axes(fig, chart_type, target_labels, variable_labels), note
     if chart_type == "Cumulative Frequency":
-        return _distribution_chart(frame, target_name, variable_name, compact, as_probability=False)
+        fig, note = _distribution_chart(frame, target_name, variable_name, compact, as_probability=False)
+        return _label_category_axes(fig, chart_type, target_labels, variable_labels), note
     if chart_type == "Density Heatmap":
-        return _density_chart(frame, target_name, variable_name, compact)
+        fig, note = _density_chart(frame, target_name, variable_name, compact)
+        return _label_category_axes(fig, chart_type, target_labels, variable_labels), note
     if chart_type == "Q-Q Plot":
-        return _qq_chart(frame, target_name, variable_name, compact)
+        fig, note = _qq_chart(frame, target_name, variable_name, compact)
+        return _label_category_axes(fig, chart_type, target_labels, variable_labels), note
 
     shown = _display_frame(frame)
     x = shown["x"]
@@ -456,7 +526,8 @@ def build_pair_chart(
         fig.add_trace(go.Scatter(x=x, y=y_v, name=variable_name, mode="lines", line=dict(color=VARIABLE_COLOR, width=2.5, dash="dot")), secondary_y=True)
 
     _dual_axes(fig, target_name, variable_name, compact=compact)
-    return _style_figure(fig, f"{chart_type}: {title}", compact=compact), None
+    fig = _style_figure(fig, f"{chart_type}: {title}", compact=compact)
+    return _label_category_axes(fig, chart_type, target_labels, variable_labels), None
 
 
 def render_insight_dashboard(df: pd.DataFrame | None) -> None:
@@ -646,6 +717,9 @@ def render_insight_dashboard(df: pd.DataFrame | None) -> None:
         "2D Polynomial Regression plots the variable on X and the target on Y, with the fitted equation and R². "
         "Cumulative Distribution draws both empirical curves."
     )
+    plotted = [target, *features]
+    if any(_chart_series(df[name])[1] for name in plotted if name in df.columns):
+        st.caption("Text columns are plotted as category codes, and the axis shows the category names.")
 
     x_index = df.index
     for start in range(0, len(features), n_cols):
