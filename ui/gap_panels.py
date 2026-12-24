@@ -33,6 +33,7 @@ from modules.gap_ml_tools import (
     conformal_interval,
     fit_extra_model,
     group_holdout_split,
+    labeled_xy,
     null_model_leakage_test,
     prune_random_forest,
     train_val_test_split,
@@ -637,30 +638,52 @@ def render_ml_validation_and_models(df: pd.DataFrame, target: str, features: lis
                 st.error(str(exc))
 
 
+def _workbench_split_key(df: pd.DataFrame, target: str, features: list[str], task: str) -> tuple:
+    cols = [target, *[col for col in features if col in df.columns]]
+    present = [col for col in cols if col in df.columns]
+    digest = int(pd.util.hash_pandas_object(df.loc[:, present], index=True).sum()) if present else 0
+    return (str(target), tuple(features), str(task), int(len(df)), digest, tuple(map(str, df.columns)))
+
+
 def render_workbench_validation_gaps(df: pd.DataFrame, target: str, features: list[str], task: str) -> None:
     """Items 22-25 and 31, 37 on the workbench."""
     st.markdown("---")
     st.subheader("Train, validation, and one-use test")
     st.caption("Use validation for model changes. Score the test set only once.")
-    if st.button("Create workbench split", key="wb_tvt"):
-        st.session_state.wb_tvt = train_val_test_split(df[features], df[target])
-        st.session_state.wb_test_used = False
-        st.session_state.wb_model = None
-    if st.session_state.get("wb_tvt") is not None:
-        X_train, X_val, X_test, y_train, y_val, y_test = st.session_state.wb_tvt
+    split_key = _workbench_split_key(df, target, features, task)
+    if st.button("Create workbench split", key="wb_tvt_create"):
+        try:
+            X_labeled, y_labeled = labeled_xy(df[features], df[target], task)
+            if len(y_labeled) < 3:
+                st.error("Need at least 3 labeled rows to create a train, validation, and test split.")
+            else:
+                seed = int(st.session_state.get("wb_split_seed", 41)) + 1
+                st.session_state.wb_tvt = train_val_test_split(X_labeled, y_labeled, random_state=seed)
+                st.session_state.wb_split_seed = seed
+                st.session_state.wb_tvt_key = split_key
+                st.session_state.wb_test_used = False
+                st.session_state.wb_model = None
+        except ValueError as exc:
+            st.error(str(exc))
+    split = st.session_state.get("wb_tvt")
+    split_matches = st.session_state.get("wb_tvt_key") == split_key
+    if isinstance(split, tuple) and len(split) == 6 and not split_matches:
+        st.info("The saved split does not match the current table, target, or features. Create a new workbench split.")
+    if isinstance(split, tuple) and len(split) == 6 and split_matches:
+        X_train, X_val, X_test, y_train, y_val, y_test = split
         st.write({"train": len(X_train), "validation": len(X_val), "test": len(X_test)})
         if st.button("Fit on train and score validation", key="wb_val_score"):
             from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
             from sklearn.metrics import accuracy_score, r2_score
-            from modules.gap_ml_tools import _simple_pipe
+            from modules.gap_ml_tools import _simple_pipe, preserve_class_labels
             est = RandomForestClassifier(n_estimators=40, random_state=42) if task == "classification" else RandomForestRegressor(n_estimators=40, random_state=42)
             pipe = _simple_pipe(est, X_train)
-            y_fit = y_train.astype(str) if task == "classification" else y_train
+            y_fit = preserve_class_labels(y_train) if task == "classification" else y_train
             pipe.fit(X_train, y_fit)
             st.session_state.wb_model = pipe
             pred = pipe.predict(X_val)
             if task == "classification":
-                st.metric("Validation accuracy", f"{accuracy_score(y_val.astype(str), pred):.4f}")
+                st.metric("Validation accuracy", f"{accuracy_score(preserve_class_labels(y_val), pred):.4f}")
             else:
                 st.metric("Validation R²", f"{r2_score(y_val, pred):.4f}")
         if st.button("Score the workbench test set once", key="wb_test_score"):
@@ -670,9 +693,10 @@ def render_workbench_validation_gaps(df: pd.DataFrame, target: str, features: li
                 st.info("Fit on the training rows and read the validation score before the one-use test.")
             else:
                 from sklearn.metrics import accuracy_score, r2_score
+                from modules.gap_ml_tools import preserve_class_labels
                 pred = st.session_state.wb_model.predict(X_test)
                 if task == "classification":
-                    st.metric("One-use test accuracy", f"{accuracy_score(y_test.astype(str), pred):.4f}")
+                    st.metric("One-use test accuracy", f"{accuracy_score(preserve_class_labels(y_test), pred):.4f}")
                 else:
                     st.metric("One-use test R²", f"{r2_score(y_test, pred):.4f}")
                 st.session_state.wb_test_used = True
@@ -698,11 +722,14 @@ def render_workbench_validation_gaps(df: pd.DataFrame, target: str, features: li
 
     st.subheader("Null-model leakage test")
     if st.button("Fit shuffled target", key="null_run"):
-        result = null_model_leakage_test(df[features], df[target], task)
-        if result["leakage_suspected"]:
-            st.warning(f"Shuffled-target score is still {result['null_score']:.3f}. Leakage is suspected.")
-        else:
-            st.success(f"Shuffled-target score is {result['null_score']:.3f}. No strong leakage signal.")
+        try:
+            result = null_model_leakage_test(df[features], df[target], task)
+            if result["leakage_suspected"]:
+                st.warning(f"Shuffled-target score is still {result['null_score']:.3f}. Leakage is suspected.")
+            else:
+                st.success(f"Shuffled-target score is {result['null_score']:.3f}. No strong leakage signal.")
+        except Exception as exc:
+            st.error(str(exc))
 
     st.subheader("Bayesian hyperparameter search")
     n_iter = st.slider("Bayesian iterations", 5, 25, 10, key="bayes_iter")
