@@ -36,6 +36,10 @@ imbalanced-learn==0.11.0
 umap-learn>=0.5.6
 skl2onnx>=1.16.0
 onnx>=1.15.0
+onnxruntime>=1.16.0
+ngboost>=0.5.1
+tabm>=0.0.3
+torch>=2.0.0
 networkx>=3.0
 
 # Statistics & Time Series

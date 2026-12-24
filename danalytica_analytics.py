@@ -5845,7 +5845,7 @@ def page_ml():
 
     hole_column = guess_hole_column([c for c in df.columns if c != target])
     east_guess, north_guess = guess_coordinates([c for c in df.columns if c not in features and c != target] or df.columns)
-    split_options = ["Random split"]
+    split_options = ["Random split", "Group holdout"]
     if hole_column:
         split_options.append("Hole holdout")
     if east_guess and north_guess:
@@ -5870,6 +5870,9 @@ def page_ml():
         coord_cols = [c for c in df.columns if c != target]
         split_east = st.selectbox("Block easting", coord_cols, index=coord_cols.index(east_guess) if east_guess in coord_cols else 0, key="_ml_east")
         split_north = st.selectbox("Block northing", [c for c in coord_cols if c != split_east], key="_ml_north")
+    group_column = None
+    if strategy == "Group holdout":
+        group_column = st.selectbox("Group column", [c for c in df.columns if c != target], key="_ml_group_col")
 
     X = df[features].copy()
     y = y_raw.copy()
@@ -5878,14 +5881,25 @@ def page_ml():
         le = LabelEncoder()
         y = pd.Series(le.fit_transform(y.astype(str)), index=y_raw.index)
 
+    group_indices = None
     if strategy == "Hole holdout":
         mask = hole_test_mask(df.loc[X.index, hole_column], test_size, int(random_state))
     elif strategy == "Coordinate block holdout":
         mask = coordinate_block_mask(df.loc[X.index, split_east], df.loc[X.index, split_north], test_size, int(random_state))
+    elif strategy == "Group holdout" and group_column:
+        from modules.gap_ml_tools import group_holdout_split
+        train_idx, test_idx = group_holdout_split(df.loc[X.index], group_column, test_fraction=test_size)
+        group_indices = (train_idx, test_idx)
+        mask = None
     else:
         mask = None
 
-    if mask is None:
+    if group_indices is not None:
+        train_idx, test_idx = group_indices
+        X_train, X_test = X.loc[train_idx], X.loc[test_idx]
+        y_train, y_test = y.loc[train_idx], y.loc[test_idx]
+        holdout_index = X_test.index
+    elif mask is None:
         try:
             X_train, X_test, y_train, y_test = train_test_split(
                 X, y, test_size=test_size, random_state=int(random_state), stratify=y if task == "classification" else None

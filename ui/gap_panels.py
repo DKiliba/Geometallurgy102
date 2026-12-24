@@ -305,7 +305,7 @@ def ml_preprocessor_controls():
     )
     skip = st.checkbox(
         "Skip scaling for trees, forests, Naive Bayes, and gradient boosting",
-        value=False,
+        value=True,
         key="_ml_skip_tree_scale",
         help="Keep scaling for KNN, SVM, and linear models fit with gradient methods.",
     )
@@ -402,12 +402,9 @@ def render_ml_plot_gaps(df: pd.DataFrame, target: str, features: list[str], task
                 st.error(str(exc))
 
     st.subheader("Gini and entropy split plot")
-    st.caption("Shown when the selected model is a decision tree.")
-    best = st.session_state.get("best_model")
-    model_step = best.named_steps.get("model") if best is not None and hasattr(best, "named_steps") else None
-    is_tree = model_step is not None and model_step.__class__.__name__.startswith("DecisionTree")
+    st.caption("Compares Gini impurity and entropy across candidate decision-tree splits.")
     numeric = [c for c in features if pd.api.types.is_numeric_dtype(df[c])]
-    if is_tree and numeric:
+    if task == "classification" and numeric:
         split_col = st.selectbox("Candidate split feature", numeric, key="gini_col")
         if st.button("Compare Gini and entropy", key="gini_run"):
             gini = split_impurity_curve(df[split_col], df[target], "gini")
@@ -418,7 +415,7 @@ def render_ml_plot_gaps(df: pd.DataFrame, target: str, features: list[str], task
             fig.update_layout(title=f"Split impurity for {split_col}", xaxis_title="Threshold", yaxis_title="Weighted impurity")
             st.plotly_chart(fig, use_container_width=True)
     else:
-        st.info("Select or train a decision tree, then compare Gini and entropy across splits.")
+        st.info("Choose a classification target and a numeric feature to compare Gini and entropy across splits.")
 
 
 def render_domaining_plot_gaps(df: pd.DataFrame) -> None:
@@ -508,7 +505,21 @@ def render_ml_validation_and_models(df: pd.DataFrame, target: str, features: lis
     group_col = st.selectbox("Group column", list(df.columns), key="group_holdout_col")
     if st.button("Hold out whole groups", key="group_holdout_run"):
         train_idx, test_idx = group_holdout_split(df, group_col)
-        st.write(f"Train rows {len(train_idx)}, test rows {len(test_idx)}. No {group_col} value is in both sides.")
+        overlap = set(df.loc[train_idx, group_col]) & set(df.loc[test_idx, group_col])
+        st.write(f"Train rows {len(train_idx)}, test rows {len(test_idx)}. Groups on both sides: {len(overlap)}.")
+        from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+        from sklearn.metrics import accuracy_score, r2_score
+        from modules.gap_ml_tools import _simple_pipe
+        y = df[target]
+        est = RandomForestClassifier(n_estimators=40, random_state=42) if task == "classification" else RandomForestRegressor(n_estimators=40, random_state=42)
+        pipe = _simple_pipe(est, df[features])
+        y_train = y.loc[train_idx].astype(str) if task == "classification" else y.loc[train_idx]
+        pipe.fit(df.loc[train_idx, features], y_train)
+        pred = pipe.predict(df.loc[test_idx, features])
+        if task == "classification":
+            st.metric("Group-holdout accuracy", f"{accuracy_score(y.loc[test_idx].astype(str), pred):.4f}")
+        else:
+            st.metric("Group-holdout R²", f"{r2_score(pd.to_numeric(y.loc[test_idx], errors='coerce'), pred):.4f}")
 
     st.subheader("Additional models")
     regression_models = [
@@ -542,11 +553,15 @@ def render_ml_validation_and_models(df: pd.DataFrame, target: str, features: lis
     if model_name == "Focal loss":
         params["gamma"] = st.slider("Focal gamma", 0.0, 5.0, 2.0, 0.5, key="focal_gamma")
     if model_name == "NGBoost":
-        st.caption("Returns a mean and a predictive scale, not only a point estimate.")
+        st.caption("NGBoost returns a predictive distribution: a mean and a scale, not only a point estimate.")
     if model_name == "TabM":
-        st.caption("Averages several small MLP members.")
+        st.caption("TabM trains one shared MLP backbone with batch-ensemble members, then averages those members.")
     if model_name == "Out-of-core random patches":
-        st.caption("Each tree sees a random row patch and a random column patch.")
+        st.caption("The table is read in chunks. Each tree is fit on a row patch and a column patch from one chunk.")
+    if model_name == "Ordinal classification":
+        order_text = st.text_input("Class order, lowest to highest", value="", key="ordinal_order", help="Leave blank to infer numeric order, or low / medium / high.")
+        if order_text.strip():
+            params["class_order"] = [part.strip() for part in order_text.split(",") if part.strip()]
     if model_name == "Zero-inflated regression":
         st.caption("Classifies zero versus non-zero, then regresses only the non-zero rows.")
     if model_name == "Ordinal classification":
@@ -568,11 +583,17 @@ def render_ml_validation_and_models(df: pd.DataFrame, target: str, features: lis
         try:
             from sklearn.model_selection import train_test_split
             X_train, X_val, y_train, y_val = train_test_split(df[features], df[target], test_size=0.25, random_state=42)
-            pruned = prune_random_forest(model, X_val, y_val, task)
+            y_prune = y_val
+            if task == "classification":
+                le = st.session_state.get("label_encoder")
+                y_prune = le.transform(y_val.astype(str)) if le is not None else y_val
+            pruned = prune_random_forest(model, X_val, y_prune, task)
             curve = pd.DataFrame(pruned["curve"])
             fig = px.line(curve, x="trees", y="score", title="Cumulative validation score by trees kept")
             st.plotly_chart(fig, use_container_width=True)
-            st.success(f"Keep the top {pruned['keep']} trees.")
+            st.session_state.best_model = pruned["model"]
+            kept = pruned["model"].named_steps["model"].n_estimators if hasattr(pruned["model"], "named_steps") else pruned["model"].n_estimators
+            st.success(f"Dropped the weaker trees. The stored forest now keeps {kept} trees.")
         except Exception as exc:
             st.error(str(exc))
 
@@ -585,13 +606,13 @@ def render_ml_validation_and_models(df: pd.DataFrame, target: str, features: lis
             if not hasattr(model, "predict_proba"):
                 st.info("The current best model does not return probabilities.")
             else:
-                from sklearn.metrics import top_k_accuracy_score
+                from modules.gap_ml_tools import top_k_accuracy
                 le = st.session_state.get("label_encoder")
                 y = le.transform(df[target].astype(str)) if le is not None else df[target]
                 proba = model.predict_proba(df[features])
-                labels = np.unique(y)
+                classes = getattr(model, "classes_", np.unique(y))
                 kk = min(k, proba.shape[1])
-                score = top_k_accuracy_score(y, proba, k=kk, labels=labels)
+                score = top_k_accuracy(y, proba, kk, classes=classes)
                 st.metric(f"Top-{kk} accuracy", f"{score:.4f}")
 
     st.subheader("Calibration check and Platt scaling")
@@ -624,14 +645,56 @@ def render_workbench_validation_gaps(df: pd.DataFrame, target: str, features: li
     if st.button("Create workbench split", key="wb_tvt"):
         st.session_state.wb_tvt = train_val_test_split(df[features], df[target])
         st.session_state.wb_test_used = False
+        st.session_state.wb_model = None
+    if st.session_state.get("wb_tvt") is not None:
         X_train, X_val, X_test, y_train, y_val, y_test = st.session_state.wb_tvt
         st.write({"train": len(X_train), "validation": len(X_val), "test": len(X_test)})
+        if st.button("Fit on train and score validation", key="wb_val_score"):
+            from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+            from sklearn.metrics import accuracy_score, r2_score
+            from modules.gap_ml_tools import _simple_pipe
+            est = RandomForestClassifier(n_estimators=40, random_state=42) if task == "classification" else RandomForestRegressor(n_estimators=40, random_state=42)
+            pipe = _simple_pipe(est, X_train)
+            y_fit = y_train.astype(str) if task == "classification" else y_train
+            pipe.fit(X_train, y_fit)
+            st.session_state.wb_model = pipe
+            pred = pipe.predict(X_val)
+            if task == "classification":
+                st.metric("Validation accuracy", f"{accuracy_score(y_val.astype(str), pred):.4f}")
+            else:
+                st.metric("Validation R²", f"{r2_score(y_val, pred):.4f}")
+        if st.button("Score the workbench test set once", key="wb_test_score"):
+            if st.session_state.get("wb_test_used"):
+                st.error("The test set was already scored. Make a new split before scoring again.")
+            elif st.session_state.get("wb_model") is None:
+                st.info("Fit on the training rows and read the validation score before the one-use test.")
+            else:
+                from sklearn.metrics import accuracy_score, r2_score
+                pred = st.session_state.wb_model.predict(X_test)
+                if task == "classification":
+                    st.metric("One-use test accuracy", f"{accuracy_score(y_test.astype(str), pred):.4f}")
+                else:
+                    st.metric("One-use test R²", f"{r2_score(y_test, pred):.4f}")
+                st.session_state.wb_test_used = True
 
     st.subheader("Group holdout")
     group_col = st.selectbox("Any group column", list(df.columns), key="wb_group_col")
     if st.button("Split by group", key="wb_group_run"):
         tr, te = group_holdout_split(df, group_col)
-        st.write(f"{len(tr)} train rows, {len(te)} test rows.")
+        overlap = set(df.loc[tr, group_col]) & set(df.loc[te, group_col])
+        st.write(f"{len(tr)} train rows, {len(te)} test rows. Groups on both sides: {len(overlap)}.")
+        from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+        from sklearn.metrics import accuracy_score, r2_score
+        from modules.gap_ml_tools import _simple_pipe
+        est = RandomForestClassifier(n_estimators=40, random_state=42) if task == "classification" else RandomForestRegressor(n_estimators=40, random_state=42)
+        pipe = _simple_pipe(est, df[features])
+        y_fit = df.loc[tr, target].astype(str) if task == "classification" else df.loc[tr, target]
+        pipe.fit(df.loc[tr, features], y_fit)
+        pred = pipe.predict(df.loc[te, features])
+        if task == "classification":
+            st.metric("Group-holdout accuracy", f"{accuracy_score(df.loc[te, target].astype(str), pred):.4f}")
+        else:
+            st.metric("Group-holdout R²", f"{r2_score(pd.to_numeric(df.loc[te, target], errors='coerce'), pred):.4f}")
 
     st.subheader("Null-model leakage test")
     if st.button("Fit shuffled target", key="null_run"):
@@ -678,30 +741,34 @@ def render_workbench_validation_gaps(df: pd.DataFrame, target: str, features: li
         labeled = df[df[label_col].notna()]
         unlabeled = df[df[label_col].isna()]
         if labeled.empty or unlabeled.empty:
+            st.session_state.al_queue = None
             st.info("Need both labeled rows and rows with a blank label.")
         else:
             feats = [c for c in features if c != label_col]
-            model = fit_extra_model  # keep import used
             pipe_y = labeled[label_col].astype(str)
             numeric = labeled[feats].select_dtypes(include=np.number)
             if numeric.empty:
+                st.session_state.al_queue = None
                 st.info("Active learning needs numeric features.")
             else:
                 clf = RandomForestClassifier(n_estimators=60, random_state=42)
                 clf.fit(numeric.fillna(numeric.median()), pipe_y)
                 proba = clf.predict_proba(unlabeled[numeric.columns].fillna(numeric.median()))
-                confidence = proba.max(axis=1)
                 queue = unlabeled.copy()
-                queue["confidence"] = confidence
-                queue = queue.sort_values("confidence")
-                st.dataframe(queue.head(20), use_container_width=True)
-                edit_idx = st.selectbox("Row to label", queue.head(20).index.tolist(), key="al_row")
-                new_label = st.text_input("Label", key="al_new_label")
-                if st.button("Save label", key="al_save") and new_label:
-                    updated = df.copy()
-                    updated.loc[edit_idx, label_col] = new_label
-                    st.session_state.processed_df = updated
-                    st.success("Label saved. Rank the queue again before the next fit.")
+                queue["confidence"] = proba.max(axis=1)
+                st.session_state.al_queue = queue.sort_values("confidence")
+                st.session_state.al_label_col = label_col
+    queue = st.session_state.get("al_queue")
+    if queue is not None and not queue.empty:
+        st.dataframe(queue.head(20), use_container_width=True)
+        edit_idx = st.selectbox("Row to label", queue.head(20).index.tolist(), key="al_row")
+        new_label = st.text_input("Label", key="al_new_label")
+        if st.button("Save label", key="al_save") and new_label:
+            updated = df.copy()
+            updated.loc[edit_idx, st.session_state.get("al_label_col", label_col)] = new_label
+            st.session_state.processed_df = updated
+            st.session_state.al_queue = None
+            st.success("Label saved. Rank the queue again before the next fit.")
 
 
 def render_prediction_uncertainty(df: pd.DataFrame) -> None:
@@ -720,12 +787,16 @@ def render_prediction_uncertainty(df: pd.DataFrame) -> None:
             from sklearn.model_selection import train_test_split
             X_cal, X_new, y_cal, _ = train_test_split(df[features], df[target], test_size=0.3, random_state=42)
             if st.session_state.get("best_model_type") == "classification":
-                st.info("For classification, the conformal radius uses absolute error on the encoded label.")
+                from modules.gap_ml_tools import conformal_prediction_set
                 le = st.session_state.get("label_encoder")
-                y_cal = le.transform(y_cal.astype(str)) if le is not None else y_cal
-            out = conformal_interval(model, X_cal, y_cal, X_new.head(10), alpha=alpha)
-            st.write(f"Interval radius: {out['radius']:.4f} at alpha {alpha}.")
-            st.dataframe(pd.DataFrame({"prediction": out["prediction"], "lower": out["lower"], "upper": out["upper"]}), use_container_width=True)
+                y_cal_use = le.transform(y_cal.astype(str)) if le is not None else y_cal
+                out = conformal_prediction_set(model, X_cal, y_cal_use, X_new.head(10), alpha=alpha)
+                st.write(f"Prediction-set threshold: {out['radius']:.4f} at alpha {alpha}.")
+                st.dataframe(pd.DataFrame({"prediction_set": [", ".join(s) for s in out["sets"]], "set_size": out["set_sizes"]}), use_container_width=True)
+            else:
+                out = conformal_interval(model, X_cal, y_cal, X_new.head(10), alpha=alpha)
+                st.write(f"Interval radius: {out['radius']:.4f} at alpha {alpha}.")
+                st.dataframe(pd.DataFrame({"prediction": out["prediction"], "lower": out["lower"], "upper": out["upper"]}), use_container_width=True)
         except Exception as exc:
             st.error(str(exc))
 
@@ -776,6 +847,7 @@ def render_domaining_cluster_gaps(df: pd.DataFrame) -> None:
     if st.button("Autoencoder reconstruction error", key="ae_run"):
         out = autoencoder_reconstruction(df, cols)
         st.metric("Mean reconstruction error", f"{out['mean_error']:.4f}")
+        st.metric("Denoising error", f"{out['denoise_error']:.4f}")
         flagged = pd.DataFrame({"row": out["index"], "error": out["reconstruction_error"], "anomaly": out["anomaly"]})
         st.dataframe(flagged.sort_values("error", ascending=False).head(20), use_container_width=True, hide_index=True)
 
@@ -853,10 +925,6 @@ def render_monitoring_gaps(reference_df: pd.DataFrame, current_df: pd.DataFrame,
     st.subheader("Shadow, canary, A/B, and interleaved tests")
     mode = st.radio("Production test", ["Shadow", "Canary", "A/B", "Interleaved"], horizontal=True, key="prod_test_mode")
     st.caption("Shadow logs the candidate without replacing the current model. Canary and A/B score only a slice of new rows. Interleaved alternates rows.")
-    if st.button("Run production comparison", key="prod_test_run") and features:
-        from sklearn.ensemble import RandomForestRegressor
-        target = st.selectbox("Target for the comparison", [c for c in current_df.columns if c not in features] or list(current_df.columns), key="prod_target")
-        # The selectbox above is after the button, so read session or default.
     target_options = [c for c in current_df.columns if pd.api.types.is_numeric_dtype(current_df[c])]
     if target_options:
         target = st.selectbox("Comparison target", target_options, key="prod_target_pick")
@@ -867,27 +935,38 @@ def render_monitoring_gaps(reference_df: pd.DataFrame, current_df: pd.DataFrame,
             y = pd.to_numeric(current_df[target], errors="coerce")
             mask = y.notna()
             X, y = X.loc[mask], y.loc[mask]
-            if len(X) < 10:
-                st.info("Need more numeric rows.")
+            ref_X = reference_df[features].select_dtypes(include=np.number).fillna(0)
+            ref_y = pd.to_numeric(reference_df[target], errors="coerce") if target in reference_df.columns else None
+            if len(X) < 10 or ref_y is None or ref_y.notna().sum() < 10:
+                st.info("Need more numeric rows, and the target must be present in the reference table.")
             else:
-                current = RandomForestRegressor(n_estimators=40, random_state=42).fit(X, y)
-                candidate = GradientBoostingRegressor(random_state=42).fit(X, y)
+                ref_mask = ref_y.notna()
+                saved = st.session_state.get("best_model")
+                saved_features = st.session_state.get("ml_feature_names") or []
+                if saved is not None and list(saved_features) == list(features):
+                    current = saved
+                    current_pred_all = np.asarray(current.predict(current_df.loc[mask, features]), dtype=float)
+                else:
+                    current = RandomForestRegressor(n_estimators=40, random_state=42).fit(ref_X.loc[ref_mask], ref_y.loc[ref_mask])
+                    current_pred_all = current.predict(X)
+                candidate = GradientBoostingRegressor(random_state=42).fit(ref_X.loc[ref_mask], ref_y.loc[ref_mask])
+                candidate_pred_all = candidate.predict(X)
                 if mode == "Shadow":
-                    scored = pd.DataFrame({"current": current.predict(X), "candidate": candidate.predict(X)})
+                    scored = pd.DataFrame({"current": current_pred_all, "candidate": candidate_pred_all})
+                    st.session_state.shadow_candidate_scores = scored
                     st.dataframe(scored.head(20), use_container_width=True)
                     st.success("Candidate scores were logged. The current model was not replaced.")
                 elif mode == "Canary":
                     slice_n = max(1, len(X) // 10)
-                    st.metric("Canary candidate MAE", f"{mean_absolute_error(y.iloc[:slice_n], candidate.predict(X.iloc[:slice_n])):.4f}")
+                    st.metric("Canary candidate MAE", f"{mean_absolute_error(y.iloc[:slice_n], candidate_pred_all[:slice_n]):.4f}")
+                    st.metric("Canary current MAE", f"{mean_absolute_error(y.iloc[:slice_n], current_pred_all[:slice_n]):.4f}")
                 elif mode == "A/B":
                     half = len(X) // 2
-                    st.metric("A current MAE", f"{mean_absolute_error(y.iloc[:half], current.predict(X.iloc[:half])):.4f}")
-                    st.metric("B candidate MAE", f"{mean_absolute_error(y.iloc[half:], candidate.predict(X.iloc[half:])):.4f}")
+                    st.metric("A current MAE", f"{mean_absolute_error(y.iloc[:half], current_pred_all[:half]):.4f}")
+                    st.metric("B candidate MAE", f"{mean_absolute_error(y.iloc[half:], candidate_pred_all[half:]):.4f}")
                 else:
-                    current_rows = X.iloc[::2]
-                    cand_rows = X.iloc[1::2]
-                    st.metric("Interleaved current MAE", f"{mean_absolute_error(y.iloc[::2], current.predict(current_rows)):.4f}")
-                    st.metric("Interleaved candidate MAE", f"{mean_absolute_error(y.iloc[1::2], candidate.predict(cand_rows)):.4f}")
+                    st.metric("Interleaved current MAE", f"{mean_absolute_error(y.iloc[::2], current_pred_all[::2]):.4f}")
+                    st.metric("Interleaved candidate MAE", f"{mean_absolute_error(y.iloc[1::2], candidate_pred_all[1::2]):.4f}")
 
 
 def render_graph_features(df: pd.DataFrame) -> None:
@@ -957,13 +1036,22 @@ def render_onnx_export() -> None:
         return
     if st.button("Export fitted pipeline to ONNX", key="onnx_run"):
         try:
-            from skl2onnx import convert_sklearn
-            from skl2onnx.common.data_types import FloatTensorType
-            initial = [("float_input", FloatTensorType([None, len(features)]))]
-            onx = convert_sklearn(model, initial_types=initial)
-            st.download_button("Download ONNX", data=onx.SerializeToString(), file_name="danalytica_model.onnx")
+            from modules.gap_ml_tools import export_pipeline_onnx, score_onnx
+            frame = st.session_state.get("processed_df")
+            if frame is None:
+                frame = st.session_state.get("df")
+            if frame is None or not features:
+                st.error("Train a model on the current table before exporting.")
+            else:
+                sample = frame[features].head(8)
+                onnx_bytes = export_pipeline_onnx(model, sample)
+                scored = score_onnx(onnx_bytes, sample)
+                st.session_state.onnx_bytes = onnx_bytes
+                st.success(f"Exported {len(onnx_bytes)} bytes and scored {len(scored)} rows with ONNX Runtime.")
         except Exception as exc:
-            st.error(f"ONNX export needs a numeric pipeline and skl2onnx. {exc}")
+            st.error(f"ONNX export failed: {exc}")
+    if st.session_state.get("onnx_bytes"):
+        st.download_button("Download ONNX", data=st.session_state.onnx_bytes, file_name="danalytica_model.onnx")
 
 
 def render_dataset_snapshot_note() -> None:
