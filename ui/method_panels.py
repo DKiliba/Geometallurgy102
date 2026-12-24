@@ -68,6 +68,14 @@ def render_cleaning_methods(df: pd.DataFrame) -> None:
                 if exclude_target != "(none)":
                     filled[exclude_target] = df[exclude_target]
                 st.session_state.processed_df = filled
+                from ui.data_prep_panels import record_prep_step
+                record_prep_step({
+                    "op": "knn_impute" if method == "K-nearest neighbors" else "iterative_impute",
+                    "columns": cols,
+                    "exclude_target": None if exclude_target == "(none)" else exclude_target,
+                    "n_neighbors": int(k) if method == "K-nearest neighbors" else None,
+                    "sample_rows": None if method == "K-nearest neighbors" else int(sample_rows),
+                })
                 remaining = int(filled[cols].isna().sum().sum())
                 st.success(f"Imputed {cols}. Remaining missing values in those columns: {remaining}.")
             except Exception as exc:
@@ -84,6 +92,8 @@ def render_cleaning_methods(df: pd.DataFrame) -> None:
     if st.button("Add missing indicators", key="miss_ind_run") and miss_cols:
         out, added = add_missing_indicators(df, miss_cols)
         st.session_state.processed_df = out
+        from ui.data_prep_panels import record_prep_step
+        record_prep_step({"op": "missing_indicators", "columns": miss_cols})
         st.success(f"Added {added}")
 
     st.subheader("Consensus outlier review")
@@ -552,10 +562,23 @@ def render_forecast_methods(df: pd.DataFrame, series_col: str) -> None:
     horizon = st.slider("Held-out periods", 3, 12, 6, key="fc_cov_h")
     if st.button("Score interval coverage", key="fc_cov_run"):
         try:
-            bt = backtest_forecast(df[series_col], horizon=horizon, method="arima" if method == "ARIMA" else "exp")
+            order = (
+                int(st.session_state.get("fc_arima_p", 1)),
+                int(st.session_state.get("fc_arima_d", 1)),
+                int(st.session_state.get("fc_arima_q", 1)),
+            )
+            bt = backtest_forecast(
+                df[series_col],
+                horizon=horizon,
+                method="arima" if method == "ARIMA" else "exp",
+                order=order,
+                seasonal_periods=st.session_state.get("_forecast_sp", 12),
+            )
             st.metric("Coverage", f"{bt['coverage']:.1%}")
             st.metric("Mean interval width", f"{bt['mean_interval_width']:.4g}")
             st.metric("Backtest MAE", f"{bt['mae']:.4f}")
+            if method == "ARIMA":
+                st.caption(f"Backtest ARIMA order: {bt.get('order')}")
             st.write(f"{bt['n_inside']} of {horizon} held-out points fell inside the interval.")
         except Exception as exc:
             st.error(str(exc))
