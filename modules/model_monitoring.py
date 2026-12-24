@@ -87,12 +87,17 @@ def bhattacharyya_distance(reference: pd.Series, current: pd.Series, n_bins: int
 
 def multivariate_covariate_shift(reference_df: pd.DataFrame, current_df: pd.DataFrame, columns: list[str]) -> dict[str, Any]:
     """Compare reconstruction error of current rows with the training reconstruction loss."""
-    from modules.gap_cluster import autoencoder_reconstruction
+    from sklearn.preprocessing import StandardScaler
+    from modules.gap_cluster import fit_autoencoder, reconstruction_errors
 
-    ref = autoencoder_reconstruction(reference_df, columns)
-    cur = autoencoder_reconstruction(current_df, columns)
-    ref_mean = ref["mean_error"]
-    cur_mean = cur["mean_error"]
+    ref = reference_df[columns].apply(pd.to_numeric, errors="coerce").dropna()
+    cur = current_df[columns].apply(pd.to_numeric, errors="coerce").dropna()
+    scaler = StandardScaler()
+    ref_scaled = scaler.fit_transform(ref)
+    cur_scaled = scaler.transform(cur)
+    model = fit_autoencoder(ref_scaled)
+    ref_mean = float(reconstruction_errors(model, ref_scaled).mean())
+    cur_mean = float(reconstruction_errors(model, cur_scaled).mean())
     return {
         "reference_reconstruction": ref_mean,
         "current_reconstruction": cur_mean,

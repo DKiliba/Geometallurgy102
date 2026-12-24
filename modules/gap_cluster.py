@@ -93,27 +93,36 @@ def run_tsne(df: pd.DataFrame, columns: list[str], perplexity: float = 30.0, ear
 
 
 def run_umap_view(df: pd.DataFrame, columns: list[str]) -> dict[str, Any]:
-    """UMAP when installed; otherwise a neighbor embedding with the same warning."""
+    """Fit a UMAP embedding. The umap-learn package is required."""
+    import umap
+
     X, Xs = _scaled(df, columns)
-    try:
-        import umap
-        reducer = umap.UMAP(n_components=2, random_state=42)
-        components = reducer.fit_transform(Xs)
-        method = "UMAP"
-    except Exception:
-        from sklearn.manifold import SpectralEmbedding
-        components = SpectralEmbedding(n_components=2, random_state=42).fit_transform(Xs)
-        method = "neighbor embedding (UMAP package not installed)"
-    return {"components": components.tolist(), "index": X.index.tolist(), "method": method}
+    reducer = umap.UMAP(n_components=2, random_state=42)
+    components = reducer.fit_transform(Xs)
+    return {"components": components.tolist(), "index": X.index.tolist(), "method": "UMAP"}
+
+
+def fit_autoencoder(Xs: np.ndarray, hidden: int = 4):
+    hidden = min(hidden, max(1, Xs.shape[1] - 1))
+    rng = np.random.default_rng(42)
+    noisy = Xs + rng.normal(0.0, 0.15, size=Xs.shape)
+    model = MLPRegressor(hidden_layer_sizes=(hidden, hidden), max_iter=1500, random_state=42)
+    model.fit(noisy, Xs)
+    return model
+
+
+def reconstruction_errors(model, Xs: np.ndarray) -> np.ndarray:
+    recon = model.predict(Xs)
+    return np.mean((Xs - recon) ** 2, axis=1)
 
 
 def autoencoder_reconstruction(df: pd.DataFrame, columns: list[str], hidden: int = 4) -> dict[str, Any]:
     X, Xs = _scaled(df, columns)
-    hidden = min(hidden, max(1, Xs.shape[1] - 1))
-    model = MLPRegressor(hidden_layer_sizes=(hidden,), max_iter=500, random_state=42)
-    model.fit(Xs, Xs)
-    recon = model.predict(Xs)
-    error = np.mean((Xs - recon) ** 2, axis=1)
+    model = fit_autoencoder(Xs, hidden=hidden)
+    error = reconstruction_errors(model, Xs)
+    rng = np.random.default_rng(7)
+    noisy = Xs + rng.normal(0.0, 0.15, size=Xs.shape)
+    denoise_error = reconstruction_errors(model, noisy)
     cutoff = float(np.quantile(error, 0.95))
     return {
         "index": X.index.tolist(),
@@ -121,29 +130,44 @@ def autoencoder_reconstruction(df: pd.DataFrame, columns: list[str], hidden: int
         "anomaly": (error > cutoff).tolist(),
         "cutoff": cutoff,
         "mean_error": float(error.mean()),
+        "denoise_error": float(denoise_error.mean()),
+        "model": model,
+        "scaled": Xs,
     }
 
 
+def _kcenter_indices(Xs: np.ndarray, n_sample: int) -> np.ndarray:
+    """Greedy k-center sample used by DBSCAN++."""
+    n_sample = min(n_sample, len(Xs))
+    chosen = [0]
+    dist = np.linalg.norm(Xs - Xs[0], axis=1)
+    while len(chosen) < n_sample:
+        nxt = int(np.argmax(dist))
+        chosen.append(nxt)
+        dist = np.minimum(dist, np.linalg.norm(Xs - Xs[nxt], axis=1))
+    return np.array(chosen, dtype=int)
+
+
 def run_dbscan_pp(df: pd.DataFrame, columns: list[str], eps: float = 0.8, min_samples: int = 5, sample_fraction: float = 0.4) -> dict[str, Any]:
-    """Cluster a sample with DBSCAN, then assign remaining rows to nearby cores."""
+    """DBSCAN++: k-center sample, DBSCAN on the sample, then assign remaining rows to cores."""
     X, Xs = _scaled(df, columns)
-    rng = np.random.default_rng(42)
     n_sample = max(min_samples + 1, int(len(Xs) * sample_fraction))
-    sample_idx = rng.choice(len(Xs), size=min(n_sample, len(Xs)), replace=False)
-    db = DBSCAN(eps=eps, min_samples=min_samples)
+    sample_idx = _kcenter_indices(Xs, min(n_sample, len(Xs)))
+    db = DBSCAN(eps=eps, min_samples=min(min_samples, max(2, len(sample_idx) // 4)))
     sample_labels = db.fit_predict(Xs[sample_idx])
     labels = np.full(len(Xs), -1)
     labels[sample_idx] = sample_labels
-    core_mask = sample_labels >= 0
-    if core_mask.any():
-        cores = Xs[sample_idx][core_mask]
-        core_labels = sample_labels[core_mask]
+    core_local = db.core_sample_indices_
+    if len(core_local):
+        cores = Xs[sample_idx][core_local]
+        core_labels = sample_labels[core_local]
+        sampled = set(sample_idx.tolist())
         for i in range(len(Xs)):
-            if labels[i] >= 0:
+            if i in sampled and labels[i] >= 0:
                 continue
             dist = np.linalg.norm(cores - Xs[i], axis=1)
             nearest = int(np.argmin(dist))
-            if dist[nearest] <= eps:
+            if dist[nearest] <= eps and core_labels[nearest] >= 0:
                 labels[i] = core_labels[nearest]
     n_clusters = len(set(labels)) - (1 if -1 in labels else 0)
     return {
@@ -152,4 +176,5 @@ def run_dbscan_pp(df: pd.DataFrame, columns: list[str], eps: float = 0.8, min_sa
         "n_clusters": int(n_clusters),
         "noise_points": int((labels == -1).sum()),
         "sampled_rows": int(len(sample_idx)),
+        "sampling": "k-center",
     }
