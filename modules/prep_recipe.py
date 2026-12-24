@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
+import zipfile
 from typing import Any
 
 import numpy as np
@@ -11,25 +13,102 @@ import pandas as pd
 
 
 RECIPE_VERSION = 1
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+MAX_XLSX_UNCOMPRESSED = 80 * 1024 * 1024
+MAX_TABLE_ROWS = 200_000
+MAX_TABLE_COLS = 400
+MAX_JOIN_ROWS = 250_000
+
+
+def upload_bytes(uploaded_file) -> bytes:
+    return uploaded_file.getvalue() if hasattr(uploaded_file, "getvalue") else uploaded_file.read()
+
+
+def content_token(uploaded_file, extra: str = "") -> str:
+    raw = upload_bytes(uploaded_file)
+    digest = hashlib.sha256(raw).hexdigest()
+    name = str(getattr(uploaded_file, "name", "") or "")
+    return f"{name}:{len(raw)}:{digest}:{extra}"
+
+
+def _check_table_shape(df: pd.DataFrame) -> pd.DataFrame:
+    if df.shape[0] > MAX_TABLE_ROWS or df.shape[1] > MAX_TABLE_COLS:
+        raise ValueError(
+            f"Table is larger than the local limit of {MAX_TABLE_ROWS} rows and {MAX_TABLE_COLS} columns."
+        )
+    return df
+
+
+def _guard_excel_bytes(name: str, raw: bytes) -> None:
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise ValueError(f"Upload is larger than the {MAX_UPLOAD_BYTES // (1024 * 1024)} MB local limit.")
+    if name.endswith(".xlsx"):
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as book:
+                total = 0
+                for info in book.infolist():
+                    total += int(info.file_size)
+                    if info.file_size > MAX_XLSX_UNCOMPRESSED or total > MAX_XLSX_UNCOMPRESSED:
+                        raise ValueError("Workbook expands beyond the local uncompressed-size limit.")
+        except zipfile.BadZipFile as exc:
+            raise ValueError("The .xlsx upload is not a readable workbook.") from exc
+    elif name.endswith(".xls"):
+        try:
+            import xlrd  # noqa: F401
+        except ImportError as exc:
+            raise ValueError("Reading .xls needs the xlrd package.") from exc
 
 
 def read_uploaded_table(uploaded_file, sheet_name: str | int | None = 0) -> pd.DataFrame:
     """Read a CSV or Excel upload into a DataFrame."""
     name = str(getattr(uploaded_file, "name", "") or "").lower()
-    raw = uploaded_file.getvalue() if hasattr(uploaded_file, "getvalue") else uploaded_file.read()
+    raw = upload_bytes(uploaded_file)
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise ValueError(f"Upload is larger than the {MAX_UPLOAD_BYTES // (1024 * 1024)} MB local limit.")
     buffer = io.BytesIO(raw)
     if name.endswith((".xlsx", ".xls")):
-        return pd.read_excel(buffer, sheet_name=0 if sheet_name is None else sheet_name)
-    return pd.read_csv(buffer)
+        _guard_excel_bytes(name, raw)
+        frame = pd.read_excel(buffer, sheet_name=0 if sheet_name is None else sheet_name)
+        return _check_table_shape(frame)
+    return _check_table_shape(pd.read_csv(buffer))
 
 
 def excel_sheet_names(uploaded_file) -> list[str]:
     name = str(getattr(uploaded_file, "name", "") or "").lower()
     if not name.endswith((".xlsx", ".xls")):
         return []
-    raw = uploaded_file.getvalue() if hasattr(uploaded_file, "getvalue") else uploaded_file.read()
+    raw = upload_bytes(uploaded_file)
+    _guard_excel_bytes(name, raw)
     book = pd.ExcelFile(io.BytesIO(raw))
     return list(book.sheet_names)
+
+
+def estimate_join_rows(
+    left: pd.DataFrame,
+    right: pd.DataFrame,
+    left_on: list[str],
+    right_on: list[str],
+    how: str,
+) -> int:
+    left_keys = left.loc[:, left_on].copy()
+    right_keys = right.loc[:, right_on].copy()
+    key_names = [f"k{i}" for i in range(len(left_on))]
+    left_keys.columns = key_names
+    right_keys.columns = key_names
+    left_counts = left_keys.groupby(key_names, dropna=False).size().rename("l")
+    right_counts = right_keys.groupby(key_names, dropna=False).size().rename("r")
+    paired = pd.concat([left_counts, right_counts], axis=1)
+    left_n = paired["l"].fillna(0)
+    right_n = paired["r"].fillna(0)
+    if how == "inner":
+        estimate = (left_n * right_n).sum()
+    elif how == "left":
+        estimate = np.where(right_n > 0, left_n * right_n, left_n).sum()
+    elif how == "right":
+        estimate = np.where(left_n > 0, left_n * right_n, right_n).sum()
+    else:
+        estimate = np.where((left_n > 0) & (right_n > 0), left_n * right_n, left_n + right_n).sum()
+    return int(estimate)
 
 
 def join_tables(
@@ -51,7 +130,13 @@ def join_tables(
     missing_right = [c for c in right_keys if c not in right.columns]
     if missing_left or missing_right:
         raise ValueError(f"Missing join keys: left {missing_left}, right {missing_right}")
-    return left.merge(right, how=how, left_on=left_on, right_on=right_keys, suffixes=("", "_joined"))
+    estimated = estimate_join_rows(left, right, left_on, right_keys, how)
+    if estimated > MAX_JOIN_ROWS:
+        raise ValueError(
+            f"This join would produce about {estimated:,} rows, above the local limit of {MAX_JOIN_ROWS:,}."
+        )
+    joined = left.merge(right, how=how, left_on=left_on, right_on=right_keys, suffixes=("", "_joined"))
+    return _check_table_shape(joined)
 
 
 def recipe_to_json(steps: list[dict[str, Any]]) -> str:
@@ -183,10 +268,11 @@ def apply_recipe_step(
         return filled
 
     if op == "join":
-        name = step.get("right_name")
+        name = step.get("join_id") or step.get("right_name")
         if not name or name not in join_tables_by_name:
+            label = step.get("right_name") or name
             raise ValueError(
-                f"Join step needs the second table '{name}'. Upload that file again before rerunning the recipe."
+                f"Join step needs the second table '{label}'. Upload that file again before rerunning the recipe."
             )
         return join_tables(
             out,

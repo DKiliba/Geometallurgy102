@@ -14,6 +14,8 @@ from modules.prep_recipe import (
     recipe_to_json,
 )
 
+UPLOAD_TYPES = ["csv", "xlsx", "xls"]
+
 
 def record_prep_step(step: dict) -> None:
     steps = list(st.session_state.get("prep_recipe_steps") or [])
@@ -21,11 +23,15 @@ def record_prep_step(step: dict) -> None:
     st.session_state.prep_recipe_steps = steps
 
 
+def _join_step_id(steps: list[dict]) -> str:
+    return f"join_{sum(1 for step in steps if step.get('op') == 'join') + 1}"
+
+
 def render_join_and_recipe(working: pd.DataFrame) -> None:
     st.markdown("---")
     st.subheader("Join a second table")
     st.caption("Upload another CSV or Excel file and join it on a chosen key. The joined table becomes the working table.")
-    second = st.file_uploader("Second table", type=["csv", "xlsx", "xls"], key="join_second_table")
+    second = st.file_uploader("Second table", type=UPLOAD_TYPES, key="join_second_table")
     if second is not None:
         try:
             sheets = excel_sheet_names(second)
@@ -41,26 +47,35 @@ def render_join_and_recipe(working: pd.DataFrame) -> None:
         right_keys = st.multiselect("Key columns in the second table", list(right.columns), default=left_keys, key="join_right_keys")
         how = st.selectbox("Join type", ["left", "inner", "right", "outer"], key="join_how")
         if st.button("Join tables", key="join_run") and left_keys:
-            try:
-                joined = join_tables(working, right, left_on=left_keys, right_on=right_keys or left_keys, how=how)
-            except Exception as exc:
-                st.error(str(exc))
+            steps = list(st.session_state.get("prep_recipe_steps") or [])
+            join_id = _join_step_id(steps)
+            step = {
+                "op": "join",
+                "join_id": join_id,
+                "right_name": second.name,
+                "sheet": sheet,
+                "left_on": left_keys,
+                "right_on": right_keys or left_keys,
+                "how": how,
+            }
+            last = steps[-1] if steps else None
+            if last and last.get("op") == "join" and {k: last.get(k) for k in ("right_name", "sheet", "left_on", "right_on", "how")} == {
+                k: step.get(k) for k in ("right_name", "sheet", "left_on", "right_on", "how")
+            }:
+                st.warning("That join is already the latest step. The working table was left unchanged.")
             else:
-                st.session_state.processed_df = joined
-                stored = dict(st.session_state.get("recipe_join_tables") or {})
-                stored[second.name] = right
-                st.session_state.recipe_join_tables = stored
-                record_prep_step(
-                    {
-                        "op": "join",
-                        "right_name": second.name,
-                        "left_on": left_keys,
-                        "right_on": right_keys or left_keys,
-                        "how": how,
-                    }
-                )
-                st.success(f"Joined on {left_keys}. Working table is now {joined.shape[0]} rows by {joined.shape[1]} columns.")
-                st.dataframe(joined.head(10), use_container_width=True)
+                try:
+                    joined = join_tables(working, right, left_on=left_keys, right_on=right_keys or left_keys, how=how)
+                except Exception as exc:
+                    st.error(str(exc))
+                else:
+                    st.session_state.processed_df = joined
+                    stored = dict(st.session_state.get("recipe_join_tables") or {})
+                    stored[join_id] = right
+                    st.session_state.recipe_join_tables = stored
+                    record_prep_step(step)
+                    st.success(f"Joined on {left_keys}. Working table is now {joined.shape[0]} rows by {joined.shape[1]} columns.")
+                    st.dataframe(joined.head(10), use_container_width=True)
 
     st.markdown("---")
     st.subheader("Saved cleaning recipe")
@@ -79,29 +94,34 @@ def render_join_and_recipe(working: pd.DataFrame) -> None:
         st.info("No cleaning or join steps have been recorded yet.")
 
     recipe_file = st.file_uploader("Recipe file", type=["json"], key="recipe_upload")
-    join_needed = []
+    join_steps = []
     loaded_steps = None
     if recipe_file is not None:
         try:
             loaded_steps = recipe_from_json(recipe_file.getvalue().decode("utf-8"))
-            join_needed = [step.get("right_name") for step in loaded_steps if step.get("op") == "join"]
+            join_steps = [step for step in loaded_steps if step.get("op") == "join"]
             st.write(f"Recipe contains {len(loaded_steps)} step(s).")
         except Exception as exc:
             st.error(f"Could not read the recipe: {exc}")
             loaded_steps = None
 
     join_uploads = {}
-    for index, name in enumerate(join_needed):
+    for index, step in enumerate(join_steps):
+        label = step.get("right_name") or step.get("join_id") or f"join {index + 1}"
         uploaded = st.file_uploader(
-            f"Second table for join step: {name}",
-            type=["csv", "xlsx", "xls"],
-            key=f"recipe_join_{index}_{name}",
+            f"Second table for join step {index + 1}: {label}",
+            type=UPLOAD_TYPES,
+            key=f"recipe_join_{index}_{step.get('join_id') or label}",
         )
         if uploaded is not None:
             try:
-                join_uploads[name] = read_uploaded_table(uploaded)
+                sheet = step.get("sheet", 0)
+                frame = read_uploaded_table(uploaded, sheet_name=sheet)
+                join_uploads[step.get("join_id") or label] = frame
+                if step.get("right_name"):
+                    join_uploads.setdefault(step["right_name"], frame)
             except Exception as exc:
-                st.error(f"Could not read {name}: {exc}")
+                st.error(f"Could not read {label}: {exc}")
 
     source = st.session_state.get("df")
     if st.button("Rerun recipe on the original upload", key="recipe_rerun"):

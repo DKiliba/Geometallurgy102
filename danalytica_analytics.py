@@ -264,14 +264,14 @@ def page_data_upload_cleaning():
     uploaded_file = st.file_uploader("Choose a CSV or Excel file", type=["csv", "xlsx", "xls"])
 
     if uploaded_file is not None:
-        token = f"{uploaded_file.name}:{getattr(uploaded_file, 'size', '')}"
         sheet_name = 0
         try:
-            from modules.prep_recipe import excel_sheet_names, read_uploaded_table
+            from modules.prep_recipe import content_token, excel_sheet_names, read_uploaded_table
+            token = content_token(uploaded_file)
             sheets = excel_sheet_names(uploaded_file)
             if sheets:
                 sheet_name = st.selectbox("Excel sheet", sheets, key="upload_excel_sheet")
-                token = f"{token}:{sheet_name}"
+                token = content_token(uploaded_file, extra=str(sheet_name))
         except Exception as e:
             st.error(f"Could not read the upload: {e}")
             return
@@ -560,7 +560,8 @@ def page_data_upload_cleaning():
                 elif mv_strategy == "Backward Fill":
                     st.session_state.processed_df = dfp.fillna(method='bfill')
                 from ui.data_prep_panels import record_prep_step
-                record_prep_step({"op": "missing", "column": mv_col, "strategy": mv_strategy})
+                recorded_column = "<ALL>" if mv_strategy in {"Forward Fill", "Backward Fill"} else mv_col
+                record_prep_step({"op": "missing", "column": recorded_column, "strategy": mv_strategy})
                 st.success(f"Applied: {mv_strategy}")
                 st.dataframe(st.session_state.processed_df.head())
 
@@ -10934,7 +10935,12 @@ def page_geostrata_pro():
             )
             
             if shapefile_upload is not None:
-                try:
+                from modules.prep_recipe import content_token
+                spatial_token = content_token(shapefile_upload)
+                if st.session_state.get("geostrata_upload_token") == spatial_token:
+                    st.info("This spatial file is already loaded. Cleaning on the working table is kept.")
+                else:
+                  try:
                     import geopandas as gpd
                     import zipfile
                     import tempfile
@@ -10980,11 +10986,12 @@ def page_geostrata_pro():
                             st.session_state.processed_df = df_spatial.copy()
                             df = df_spatial
                             
+                            st.session_state.geostrata_upload_token = spatial_token
                             st.success(f"✅ Loaded {len(df_spatial)} features from {shapefile_upload.name}")
                             st.dataframe(df_spatial.head(), use_container_width=True)
-                except ImportError:
+                  except ImportError:
                     st.error("❌ geopandas is required for Shapefile/GeoJSON import. Install with: `pip install geopandas`")
-                except Exception as e:
+                  except Exception as e:
                     st.error(f"❌ Error loading spatial file: {str(e)}")
         
         with import_tabs[2]:

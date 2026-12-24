@@ -572,6 +572,7 @@ def render_forecast_methods(df: pd.DataFrame, series_col: str) -> None:
                 horizon=horizon,
                 method="arima" if method == "ARIMA" else "exp",
                 order=order,
+                seasonal_periods=st.session_state.get("_forecast_sp", 12),
             )
             st.metric("Coverage", f"{bt['coverage']:.1%}")
             st.metric("Mean interval width", f"{bt['mean_interval_width']:.4g}")

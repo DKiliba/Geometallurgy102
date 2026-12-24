@@ -360,6 +360,7 @@ def page_forecasting():
                 horizon=min(horizon, 10),
                 method="arima" if method == "ARIMA" else "exp",
                 order=arima_order,
+                seasonal_periods=st.session_state.get("_forecast_sp", 12),
             )
             st.metric("Backtest MAE", f"{bt['mae']:.4f}")
             st.metric("Backtest RMSE", f"{bt['rmse']:.4f}")

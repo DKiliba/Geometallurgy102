@@ -16,9 +16,8 @@ from modules.industrial_stats import (
 )
 
 
-def _active_df():
-    if isinstance(st.session_state.get("aggregated_df"), pd.DataFrame):
-        return st.session_state.aggregated_df
+def _row_level_df():
+    """Gage and mixed-model studies need the cleaned rows, including categorical groups."""
     if isinstance(st.session_state.get("processed_df"), pd.DataFrame):
         return st.session_state.processed_df
     return st.session_state.get("df")
@@ -50,6 +49,7 @@ def page_design_of_experiments() -> None:
             st.error(str(exc))
         else:
             st.session_state.doe_result = result
+            st.session_state.doe_design_id = int(st.session_state.get("doe_design_id") or 0) + 1
     result = st.session_state.get("doe_result")
     if not result:
         return
@@ -70,7 +70,7 @@ def page_design_of_experiments() -> None:
     edited = st.data_editor(
         result["design"].assign(response=pd.NA),
         use_container_width=True,
-        key="doe_response_editor",
+        key=f"doe_response_editor_{st.session_state.get('doe_design_id', 0)}",
         disabled=[c for c in result["design"].columns],
     )
     if st.button("Summarize main effects", key="doe_effects"):
@@ -86,7 +86,7 @@ def page_design_of_experiments() -> None:
 def page_gage_rr() -> None:
     st.header("Gage R&R")
     st.caption("Crossed study with part, operator, and repeat measurements. Variance components use a balanced ANOVA.")
-    df = _active_df()
+    df = _row_level_df()
     if df is None or df.empty:
         st.warning("Upload a crossed gage table first.")
         return
@@ -117,7 +117,7 @@ def page_gage_rr() -> None:
 
 def page_sample_size() -> None:
     st.header("Sample size and power")
-    st.caption("Two-group comparison of means. The calculation uses the two-sample t-test power formula.")
+    st.caption("Two-group comparison of means. The mean difference is group 1 minus group 2. A one-sided alternative must match that sign.")
     mean_diff = st.number_input("Mean difference to detect", value=0.5, key="ss_diff")
     sd = st.number_input("Common standard deviation", min_value=0.0001, value=1.0, key="ss_sd")
     alpha = st.number_input("Significance level", min_value=0.001, max_value=0.2, value=0.05, key="ss_alpha")
@@ -151,7 +151,7 @@ def page_sample_size() -> None:
 def page_mixed_model() -> None:
     st.header("Mixed model")
     st.caption("Random-intercept model, including a repeated-measures layout with subject as the group. If the fit is not reliable, the page reports that limit.")
-    df = _active_df()
+    df = _row_level_df()
     if df is None or df.empty:
         st.warning("Upload data first.")
         return
@@ -165,13 +165,20 @@ def page_mixed_model() -> None:
     slope_choices = ["(none)"] + [c for c in numeric if c != response]
     slope = st.selectbox("Random slope (optional)", slope_choices, key="mm_slope")
     if st.button("Fit mixed model", type="primary", key="mm_run"):
-        result = fit_mixed_model(
-            df,
-            response=response,
-            fixed_effects=fixed,
-            group=group,
-            random_slope=None if slope == "(none)" else slope,
-        )
+        if not fixed and slope == "(none)":
+            st.warning("Choose at least one fixed effect before fitting.")
+            return
+        try:
+            result = fit_mixed_model(
+                df,
+                response=response,
+                fixed_effects=fixed,
+                group=group,
+                random_slope=None if slope == "(none)" else slope,
+            )
+        except Exception as exc:
+            st.error(str(exc))
+            return
         if not result.get("ok"):
             st.warning(result.get("limit", "The mixed model was not fit."))
             return

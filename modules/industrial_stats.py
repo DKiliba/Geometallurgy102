@@ -42,9 +42,16 @@ def two_level_design(
     """
     if len(factors) < 2 or len(factors) > 7:
         raise ValueError("Use between 2 and 7 factors")
-    names = [str(item["name"]) for item in factors]
+    names = [str(item["name"]).strip() for item in factors]
+    if any(not name for name in names):
+        raise ValueError("Each factor needs a name")
     if len(set(names)) != len(names):
         raise ValueError("Factor names must be unique")
+    for name in names:
+        if name == "run" or name.endswith("_coded"):
+            raise ValueError("Factor names cannot be 'run' or end with '_coded'")
+        if f"{name}_coded" in names:
+            raise ValueError("A factor name collides with another factor's coded column")
     letters = _factor_names(len(factors))
     letter_of = dict(zip(names, letters))
     n_base = len(factors) - int(fraction)
@@ -143,6 +150,8 @@ def gage_rr_crossed(
     n_operators = int(work[operator_col].nunique())
     if n_parts < 2 or n_operators < 2:
         raise ValueError("Use at least two parts and two operators")
+    if len(counts) != n_parts * n_operators:
+        raise ValueError("Every part must be measured by every operator before the balanced Gage R&R calculation")
 
     grand = float(work[measurement_col].mean())
     part_mean = work.groupby(part_col, observed=True)[measurement_col].mean()
@@ -232,7 +241,13 @@ def two_group_sample_size(
         raise ValueError("Alpha and power must be between 0 and 1")
     if ratio <= 0:
         raise ValueError("Group size ratio must be positive")
-    effect = abs(float(mean_diff)) / float(sd)
+    effect = float(mean_diff) / float(sd)
+    if alternative == "larger" and effect <= 0:
+        raise ValueError("A 'larger' alternative needs a positive mean difference, group 1 minus group 2.")
+    if alternative == "smaller" and effect >= 0:
+        raise ValueError("A 'smaller' alternative needs a negative mean difference, group 1 minus group 2.")
+    if alternative == "two-sided":
+        effect = abs(effect)
     solver = TTestIndPower()
     n1 = float(
         solver.solve_power(
@@ -263,7 +278,7 @@ def two_group_sample_size(
         "power_target": power,
         "power_achieved": achieved,
         "alternative": alternative,
-        "note": "This is the two-sample t-test sample size for a mean difference. It assumes independent groups and a common standard deviation.",
+        "note": "This is the two-sample t-test sample size for a mean difference, group 1 minus group 2. It assumes independent groups and a common standard deviation.",
     }
 
 
@@ -282,7 +297,13 @@ def two_group_power(
     n2 = int(n_group2 if n_group2 is not None else n_group1)
     if n2 < 2:
         raise ValueError("Need at least two observations in group 2")
-    effect = abs(float(mean_diff)) / float(sd)
+    effect = float(mean_diff) / float(sd)
+    if alternative == "larger" and effect <= 0:
+        raise ValueError("A 'larger' alternative needs a positive mean difference, group 1 minus group 2.")
+    if alternative == "smaller" and effect >= 0:
+        raise ValueError("A 'smaller' alternative needs a negative mean difference, group 1 minus group 2.")
+    if alternative == "two-sided":
+        effect = abs(effect)
     power = float(
         TTestIndPower().solve_power(
             effect_size=effect,
@@ -295,6 +316,11 @@ def two_group_power(
     return {"effect_size": effect, "power": power, "n_group1": int(n_group1), "n_group2": n2, "alpha": alpha}
 
 
+def _patsy_name(name: str) -> str:
+    escaped = str(name).replace("\\", "\\\\").replace('"', '\\"')
+    return f'Q("{escaped}")'
+
+
 def fit_mixed_model(
     df: pd.DataFrame,
     response: str,
@@ -303,16 +329,23 @@ def fit_mixed_model(
     random_slope: str | None = None,
 ) -> dict[str, Any]:
     """Fit a random-intercept mixed model. Return a limit instead of a fake result."""
+    import warnings
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
+
     import statsmodels.formula.api as smf
 
     if response not in df.columns or group not in df.columns:
-        raise ValueError("Response and grouping columns must be in the table")
+        return {"ok": False, "limit": "Response and grouping columns must be in the table."}
+    fixed_effects = [col for col in list(fixed_effects or []) if col]
+    if random_slope and random_slope not in fixed_effects:
+        fixed_effects.append(random_slope)
     if not fixed_effects:
-        raise ValueError("Choose at least one fixed effect")
-    cols = [response, group] + list(fixed_effects)
-    if random_slope:
-        cols.append(random_slope)
-    work = df[cols].copy()
+        return {"ok": False, "limit": "Choose at least one fixed effect. The fit was not run."}
+    missing = [col for col in [response, group, *fixed_effects] if col not in df.columns]
+    if missing:
+        return {"ok": False, "limit": f"These columns are not in the table: {missing}."}
+    cols = list(dict.fromkeys([response, group, *fixed_effects]))
+    work = df.loc[:, cols].copy()
     work[response] = pd.to_numeric(work[response], errors="coerce")
     for col in fixed_effects:
         if pd.api.types.is_numeric_dtype(work[col]):
@@ -321,6 +354,11 @@ def fit_mixed_model(
         work[random_slope] = pd.to_numeric(work[random_slope], errors="coerce")
     work = work.dropna()
     n_groups = int(work[group].nunique())
+    if len(work) > 20_000 or n_groups > 500:
+        return {
+            "ok": False,
+            "limit": "This mixed model is larger than the local limit of 20,000 rows and 500 groups. The fit was not run.",
+        }
     if n_groups < 3:
         return {
             "ok": False,
@@ -334,24 +372,46 @@ def fit_mixed_model(
 
     terms = []
     for col in fixed_effects:
+        quoted = _patsy_name(col)
         if pd.api.types.is_numeric_dtype(work[col]):
-            terms.append(col)
+            terms.append(quoted)
         else:
-            terms.append(f"C({col})")
-    formula = f"{response} ~ " + " + ".join(terms)
+            terms.append(f"C({quoted})")
+    formula = f"{_patsy_name(response)} ~ " + " + ".join(terms)
     re_formula = "1"
     if random_slope:
         if random_slope not in work.columns or not pd.api.types.is_numeric_dtype(work[random_slope]):
             return {"ok": False, "limit": "A random slope needs one numeric column. The fit was not run."}
-        re_formula = f"~{random_slope}"
+        re_formula = f"~{_patsy_name(random_slope)}"
+
+    def _fit():
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            model = smf.mixedlm(formula, work, groups=work[group], re_formula=re_formula)
+            fitted = model.fit(reml=True, method="lbfgs", maxiter=200, disp=False)
+            messages = [str(item.message) for item in caught]
+        return fitted, messages
 
     try:
-        model = smf.mixedlm(formula, work, groups=work[group], re_formula=re_formula)
-        fit = model.fit(reml=True, method="lbfgs", maxiter=200, disp=False)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            fit, messages = pool.submit(_fit).result(timeout=20)
+    except FuturesTimeout:
+        return {
+            "ok": False,
+            "limit": "The mixed-model fit exceeded the 20 second local time limit. Coefficients are not shown.",
+        }
     except Exception as exc:
         return {
             "ok": False,
             "limit": f"statsmodels could not fit this mixed model reliably: {exc}",
+        }
+
+    warning_text = " ".join(messages).lower()
+    if any(token in warning_text for token in ("singular", "boundary", "not positive definite", "covariance")):
+        return {
+            "ok": False,
+            "limit": "The mixed-model fit reported a singular or boundary covariance. Coefficients are not shown.",
+            "converged": bool(getattr(fit, "converged", False)),
         }
 
     converged = bool(getattr(fit, "converged", False))
@@ -361,6 +421,15 @@ def fit_mixed_model(
             "limit": "The mixed-model fit did not converge. Coefficients are not shown.",
             "converged": False,
         }
+    scale = getattr(fit, "scale", None)
+    if scale is None or not np.isfinite(scale) or float(scale) < 0:
+        return {"ok": False, "limit": "The mixed-model residual variance is not usable. Coefficients are not shown."}
+    try:
+        cov = np.asarray(fit.cov_re, dtype=float)
+        if cov.size and (not np.isfinite(cov).all() or float(np.min(np.linalg.eigvalsh(cov))) < -1e-8):
+            return {"ok": False, "limit": "The random-effects covariance is not usable. Coefficients are not shown."}
+    except Exception:
+        return {"ok": False, "limit": "The random-effects covariance could not be checked. Coefficients are not shown."}
 
     params = fit.params
     bse = fit.bse
