@@ -545,6 +545,12 @@ def page_data_upload_cleaning():
             st.success(f"Removed {before - after} duplicate rows.")
             st.dataframe(st.session_state.processed_df.head())
 
+        try:
+            from ui.gap_panels import render_data_quality_gaps
+            render_data_quality_gaps(st.session_state.processed_df)
+        except Exception as gap_exc:
+            st.warning(f"Data quality checks could not be shown: {gap_exc}")
+
         # Outliers
         st.markdown("### Outliers (IQR Method)")
         num_cols = st.session_state.processed_df.select_dtypes(include=np.number).columns.tolist()
@@ -3209,6 +3215,12 @@ def page_statistics():
     if df is None or df.empty:
         st.warning("⚠️ Please upload and prepare your data first to begin statistical analysis.")
         return
+
+    try:
+        from ui.gap_panels import render_statistics_quality_gaps
+        render_statistics_quality_gaps(df)
+    except Exception as gap_exc:
+        st.warning(f"Mahalanobis outlier score could not be shown: {gap_exc}")
 
     # Navigation tabs with emojis and professional styling
     tabs = st.tabs([
@@ -6903,6 +6915,12 @@ def page_ml():
                 st.info("ROC curve shown only for binary classification.")
         except Exception as e:
             st.info(f"ROC not available: {e}")
+
+    try:
+        from ui.gap_panels import render_ml_leakage_audit
+        render_ml_leakage_audit(df, target, features, strategy)
+    except Exception as gap_exc:
+        st.warning(f"Leakage audit could not be shown: {gap_exc}")
     
     # Report Generation Section
     st.markdown("---")

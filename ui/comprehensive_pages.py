@@ -78,6 +78,8 @@ def render_data_profile_panel(df: pd.DataFrame, expanded: bool = False):
         if profile["high_correlation_pairs"]:
             st.markdown("**High correlation pairs (|r| ≥ 0.85)**")
             st.dataframe(pd.DataFrame(profile["high_correlation_pairs"]), use_container_width=True)
+        from ui.gap_panels import render_profile_leaky_flags
+        render_profile_leaky_flags(df)
         st.session_state.data_profile = profile
         st.session_state.suggested_ml_target = profile["suggested_targets"][0] if profile["suggested_targets"] else None
         st.session_state.suggested_ml_features = profile["suggested_features"]
