@@ -5914,6 +5914,37 @@ def page_statistics():
         st.info("💡 **Tip**: Use the sidebar to set your time aggregation level. All visualizations, statistics, and ML respect it. 🚀")
 
 
+def linear_model_importance(coef):
+    """Return one non-negative importance value per model feature.
+
+    Regression and binary models already have one coefficient per feature.
+    Multiclass linear models store one coefficient row per class, so those
+    rows are averaged. Flattening them makes the score vector longer than
+    the feature-name list and crashes the importance table.
+    """
+    values = np.abs(np.asarray(coef, dtype=float))
+    if values.ndim > 1:
+        values = values.mean(axis=0)
+    return np.reshape(values, -1)
+
+
+def align_importance_lengths(feature_names, importance_scores):
+    """Keep feature names and importance scores the same length."""
+    names = [str(name) for name in list(feature_names)]
+    scores = np.reshape(np.asarray(importance_scores, dtype=float), -1)
+    n = min(len(names), len(scores))
+    names = names[:n]
+    scores = scores[:n]
+    if n == 0:
+        return names, scores
+    total = float(scores.sum())
+    if total > 0:
+        scores = scores / total
+    else:
+        scores = np.ones(n, dtype=float) / n
+    return names, scores
+
+
 def page_ml():
     render_page_intro("Machine learning", "Compare models on a holdout that matches how the data were collected.")
     df = get_active_df()
@@ -6297,7 +6328,7 @@ def page_ml():
                     
             elif hasattr(model, 'coef_'):
                 # Linear models: use absolute coefficients
-                importance_scores = np.abs(model.coef_.flatten())
+                importance_scores = linear_model_importance(model.coef_)
                 # Get expanded feature names from preprocessor
                 feature_names = []
                 if hasattr(st.session_state.best_model, 'named_steps') and 'preprocess' in st.session_state.best_model.named_steps:
@@ -6349,8 +6380,9 @@ def page_ml():
                 # Debug info removed to avoid Windows encoding errors
                 
                 # Step 4: Ensure feature names match importance scores length
-                if len(feature_names) != len(importance_normalized):
-                    feature_names = feature_names[:len(importance_normalized)]
+                feature_names, importance_normalized = align_importance_lengths(
+                    feature_names, importance_normalized
+                )
                 
                 # Step 5: Create DataFrame with normalized importances
                 importance_df = pd.DataFrame({
@@ -6480,23 +6512,33 @@ def page_ml():
                     
                     st.plotly_chart(fig_interaction, use_container_width=True)
                     
-                    # Show correlations
+                    # Show correlations. Text columns such as hole IDs cannot be correlated.
                     if num_features == 2:
-                        correlation = df[[feature1, feature2]].corr().iloc[0, 1]
-                        correlation_color = "blue" if correlation > 0 else "red"
-                        st.markdown(f"<div style='background-color: rgba(240, 240, 240, 0.8); padding: 10px; border-radius: 5px;'>"
-                                    f"<b>{feature1}</b> and <b>{feature2}</b> show "
-                                    f"<span style='color: {correlation_color};'><b>{abs(correlation):.3f}</b> "
-                                    f"{'positive' if correlation > 0 else 'negative'} correlation</span> - "
-                                    f"{'may provide complementary information' if abs(correlation) < 0.7 else 'may be redundant'}"
-                                    f"</div>", unsafe_allow_html=True)
+                        numeric_pair = df[[feature1, feature2]].select_dtypes(include=[np.number])
+                        if numeric_pair.shape[1] < 2:
+                            st.info(
+                                f"Correlation needs two numeric features. "
+                                f"{feature1} and {feature2} include a non-numeric column."
+                            )
+                        else:
+                            correlation = numeric_pair.corr().iloc[0, 1]
+                            correlation_color = "blue" if correlation > 0 else "red"
+                            st.markdown(f"<div style='background-color: rgba(240, 240, 240, 0.8); padding: 10px; border-radius: 5px;'>"
+                                        f"<b>{feature1}</b> and <b>{feature2}</b> show "
+                                        f"<span style='color: {correlation_color};'><b>{abs(correlation):.3f}</b> "
+                                        f"{'positive' if correlation > 0 else 'negative'} correlation</span> - "
+                                        f"{'may provide complementary information' if abs(correlation) < 0.7 else 'may be redundant'}"
+                                        f"</div>", unsafe_allow_html=True)
                     else:
                         # Multi-feature correlation matrix
                         selected_features = [feature1, feature2] + ([feature3] if num_features >= 3 else []) + ([feature4] if num_features == 4 else [])
-                        corr_matrix = df[selected_features].corr()
-                        
-                        st.write("**Correlation Matrix:**")
-                        st.dataframe(corr_matrix.style.background_gradient(cmap='coolwarm', vmin=-1, vmax=1).format("{:.3f}"))
+                        numeric_selected = df[selected_features].select_dtypes(include=[np.number])
+                        if numeric_selected.shape[1] < 2:
+                            st.info("Correlation needs at least two numeric features.")
+                        else:
+                            corr_matrix = numeric_selected.corr()
+                            st.write("**Correlation Matrix:**")
+                            st.dataframe(corr_matrix.style.background_gradient(cmap='coolwarm', vmin=-1, vmax=1).format("{:.3f}"))
                         
                 else:
                     st.info("Need at least two features for interaction analysis")
@@ -6597,7 +6639,7 @@ def page_ml():
                     
             elif hasattr(model, 'coef_'):
                 # Linear models: use absolute coefficients
-                importance_scores = np.abs(model.coef_.flatten())
+                importance_scores = linear_model_importance(model.coef_)
                 # Get expanded feature names from preprocessor
                 if hasattr(st.session_state.best_model, 'named_steps') and 'preprocess' in st.session_state.best_model.named_steps:
                     preprocessor = st.session_state.best_model.named_steps['preprocess']
@@ -6647,8 +6689,9 @@ def page_ml():
                 # Debug info removed to avoid Windows encoding errors
                 
                 # Step 4: Ensure feature names match importance scores length
-                if len(feature_names) != len(importance_normalized):
-                    feature_names = feature_names[:len(importance_normalized)]
+                feature_names, importance_normalized = align_importance_lengths(
+                    feature_names, importance_normalized
+                )
                 
                 # Step 5: Create ML-specific DataFrame with normalized importances
                 ml_importance_df = pd.DataFrame({
@@ -6977,7 +7020,7 @@ def page_ml():
                     
             elif hasattr(model, 'coef_'):
                 # Linear models: use absolute coefficients
-                importance_scores = np.abs(model.coef_.flatten())
+                importance_scores = linear_model_importance(model.coef_)
                 # Get expanded feature names from preprocessor
                 feature_names = []
                 if hasattr(st.session_state.best_model, 'named_steps') and 'preprocess' in st.session_state.best_model.named_steps:
@@ -7029,8 +7072,9 @@ def page_ml():
                 # Debug info removed to avoid Windows encoding errors
                 
                 # Step 4: Ensure feature names match importance scores length
-                if len(feature_names) != len(importance_normalized):
-                    feature_names = feature_names[:len(importance_normalized)]
+                feature_names, importance_normalized = align_importance_lengths(
+                    feature_names, importance_normalized
+                )
                 
                 # Step 5: Create DataFrame with normalized importances
                 importance_df = pd.DataFrame({
