@@ -292,8 +292,9 @@ def page_ml_workbench():
             if compare_ids:
                 st.dataframe(tracker.compare_experiments(compare_ids), use_container_width=True)
 
-    from ui.gap_panels import render_workbench_complexity_curve
+    from ui.gap_panels import render_workbench_complexity_curve, render_workbench_validation_gaps
     render_workbench_complexity_curve(df, target, features)
+    render_workbench_validation_gaps(df, target, features, task)
 
 
 def page_forecasting():

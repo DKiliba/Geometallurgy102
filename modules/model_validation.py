@@ -112,6 +112,18 @@ def learning_curve_data(
     }
 
 
+def train_validation_test_indices(n_rows: int, val_fraction: float = 0.2, test_fraction: float = 0.2, random_state: int = 42):
+    """Return index positions for a train / validation / one-use test split."""
+    rng = np.random.default_rng(random_state)
+    order = rng.permutation(n_rows)
+    n_test = max(1, int(n_rows * test_fraction))
+    n_val = max(1, int(n_rows * val_fraction))
+    test_idx = order[:n_test]
+    val_idx = order[n_test : n_test + n_val]
+    train_idx = order[n_test + n_val :]
+    return train_idx, val_idx, test_idx
+
+
 def time_series_cv_splits(n_samples: int, n_splits: int = 5) -> list[tuple[np.ndarray, np.ndarray]]:
     """Return index pairs for expanding-window time series CV."""
     tscv = TimeSeriesSplit(n_splits=n_splits)

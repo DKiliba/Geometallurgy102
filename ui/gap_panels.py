@@ -17,6 +17,16 @@ from modules.data_quality_gaps import (
 )
 from modules.feature_engineering import FeatureEngineer, column_skew, stationarity_report
 from modules.unsupervised_learning import run_sparse_random_projection
+from modules.gap_ml_tools import (
+    bayesian_tune,
+    calibration_and_platt,
+    conformal_interval,
+    fit_extra_model,
+    group_holdout_split,
+    null_model_leakage_test,
+    prune_random_forest,
+    train_val_test_split,
+)
 from modules.gap_plots import (
     cluster_selection_curves,
     double_descent_curve,
@@ -440,6 +450,272 @@ def render_workbench_complexity_curve(df: pd.DataFrame, target: str, features: l
             fig.add_trace(go.Scatter(x=curve["complexity"], y=curve["validation_mse"], name="Validation error"))
             fig.update_layout(title="Error against complexity", xaxis_title="Random-feature width", yaxis_title="MSE")
             st.plotly_chart(fig, use_container_width=True)
+        except Exception as exc:
+            st.error(str(exc))
+
+
+def render_ml_validation_and_models(df: pd.DataFrame, target: str, features: list[str], task: str) -> None:
+    """Items 9-10 already sit above. This panel covers items 22-23 and 26-36, 38-39."""
+    st.markdown("---")
+    st.subheader("Train, validation, and one-use test split")
+    st.caption("Change the model on the validation set. Score the test set only once.")
+    if st.button("Make train / validation / test split", key="tvt_run"):
+        X = df[features]
+        y = df[target]
+        strat = y if task == "classification" else None
+        try:
+            parts = train_val_test_split(X, y, stratify=strat)
+        except ValueError:
+            parts = train_val_test_split(X, y, stratify=None)
+        st.session_state.tvt_split = {
+            "train": len(parts[0]),
+            "val": len(parts[1]),
+            "test": len(parts[2]),
+            "test_used": False,
+        }
+        st.session_state.tvt_parts = parts
+    split_info = st.session_state.get("tvt_split")
+    if split_info:
+        st.write(split_info)
+        if st.button("Score the test set once", key="tvt_score") and st.session_state.get("best_model") is not None:
+            if split_info.get("test_used"):
+                st.error("The test set was already scored. Make a new split before scoring again.")
+            else:
+                _, _, X_test, _, _, y_test = st.session_state.tvt_parts
+                pred = st.session_state.best_model.predict(X_test)
+                if task == "regression":
+                    from sklearn.metrics import r2_score
+                    st.metric("One-use test R²", f"{r2_score(y_test, pred):.4f}")
+                else:
+                    from sklearn.metrics import accuracy_score
+                    le = st.session_state.get("label_encoder")
+                    y_cmp = le.transform(y_test.astype(str)) if le is not None else y_test
+                    st.metric("One-use test accuracy", f"{accuracy_score(y_cmp, pred):.4f}")
+                split_info["test_used"] = True
+                st.session_state.tvt_split = split_info
+
+    st.subheader("Group holdout on any column")
+    group_col = st.selectbox("Group column", list(df.columns), key="group_holdout_col")
+    if st.button("Hold out whole groups", key="group_holdout_run"):
+        train_idx, test_idx = group_holdout_split(df, group_col)
+        st.write(f"Train rows {len(train_idx)}, test rows {len(test_idx)}. No {group_col} value is in both sides.")
+
+    st.subheader("Additional models")
+    regression_models = [
+        "Quantile regression",
+        "GLM",
+        "Zero-inflated regression",
+        "NGBoost",
+        "TabM",
+        "Out-of-core random patches",
+        "Cost-complexity pruning",
+    ]
+    classification_models = [
+        "Naive Bayes",
+        "Distance-weighted KNN",
+        "Cost-complexity pruning",
+        "Ordinal classification",
+        "Focal loss",
+    ]
+    choices = regression_models if task == "regression" else classification_models
+    model_name = st.selectbox("Model", choices, key="extra_model_name")
+    params = {}
+    if model_name == "Quantile regression":
+        params["quantile"] = st.slider("Quantile", 0.05, 0.95, 0.5, 0.05, key="q_reg")
+    if model_name == "GLM":
+        params["family"] = st.selectbox("GLM family", ["poisson", "gamma", "gaussian"], key="glm_family")
+        st.caption("Poisson fits counts. Gamma fits a positive target whose variance grows with the mean.")
+    if model_name == "Cost-complexity pruning":
+        params["ccp_alpha"] = st.slider("ccp_alpha", 0.0, 0.1, 0.01, 0.005, key="ccp_alpha")
+    if model_name == "Distance-weighted KNN":
+        params["k"] = st.slider("Neighbors", 1, 25, 7, key="knn_k")
+    if model_name == "Focal loss":
+        params["gamma"] = st.slider("Focal gamma", 0.0, 5.0, 2.0, 0.5, key="focal_gamma")
+    if model_name == "NGBoost":
+        st.caption("Returns a mean and a predictive scale, not only a point estimate.")
+    if model_name == "TabM":
+        st.caption("Averages several small MLP members.")
+    if model_name == "Out-of-core random patches":
+        st.caption("Each tree sees a random row patch and a random column patch.")
+    if model_name == "Zero-inflated regression":
+        st.caption("Classifies zero versus non-zero, then regresses only the non-zero rows.")
+    if model_name == "Ordinal classification":
+        st.caption("Ordered classes are fit as ordered labels, not unrelated categories.")
+    if st.button("Fit selected model", key="extra_model_run"):
+        try:
+            y = df[target]
+            if task == "classification":
+                y = y.astype(str)
+            result = fit_extra_model(model_name, df[features], y, task, **params)
+            st.json({k: v for k, v in result.items() if k != "model"})
+            st.session_state.extra_gap_model = result["model"]
+        except Exception as exc:
+            st.error(str(exc))
+
+    st.subheader("Random-forest tree pruning")
+    if st.button("Prune forest trees by validation score", key="rf_prune_run"):
+        model = st.session_state.get("best_model")
+        try:
+            from sklearn.model_selection import train_test_split
+            X_train, X_val, y_train, y_val = train_test_split(df[features], df[target], test_size=0.25, random_state=42)
+            pruned = prune_random_forest(model, X_val, y_val, task)
+            curve = pd.DataFrame(pruned["curve"])
+            fig = px.line(curve, x="trees", y="score", title="Cumulative validation score by trees kept")
+            st.plotly_chart(fig, use_container_width=True)
+            st.success(f"Keep the top {pruned['keep']} trees.")
+        except Exception as exc:
+            st.error(str(exc))
+
+    st.subheader("Top-k accuracy")
+    st.caption("For multiclass models, report whether the true class is among the top k probabilities.")
+    if task == "classification" and st.session_state.get("best_model") is not None:
+        k = st.slider("k", 1, 5, 2, key="topk_k")
+        if st.button("Compute top-k accuracy", key="topk_run"):
+            model = st.session_state.best_model
+            if not hasattr(model, "predict_proba"):
+                st.info("The current best model does not return probabilities.")
+            else:
+                from sklearn.metrics import top_k_accuracy_score
+                le = st.session_state.get("label_encoder")
+                y = le.transform(df[target].astype(str)) if le is not None else df[target]
+                proba = model.predict_proba(df[features])
+                labels = np.unique(y)
+                kk = min(k, proba.shape[1])
+                score = top_k_accuracy_score(y, proba, k=kk, labels=labels)
+                st.metric(f"Top-{kk} accuracy", f"{score:.4f}")
+
+    st.subheader("Calibration check and Platt scaling")
+    if task == "classification" and st.session_state.get("best_model") is not None:
+        if st.button("Check calibration and apply Platt scaling", key="platt_run"):
+            try:
+                from sklearn.model_selection import train_test_split
+                le = st.session_state.get("label_encoder")
+                y = pd.Series(le.transform(df[target].astype(str)) if le is not None else df[target], index=df.index)
+                if y.nunique() != 2:
+                    st.info("Platt scaling is applied to binary scores.")
+                else:
+                    X_cal, X_eval, y_cal, y_eval = train_test_split(df[features], y, test_size=0.3, random_state=42, stratify=y)
+                    out = calibration_and_platt(st.session_state.best_model, X_cal, y_cal, X_eval, y_eval)
+                    fig = go.Figure()
+                    fig.add_trace(go.Scatter(x=out["raw_mean"], y=out["raw_fraction"], name="Raw", mode="lines+markers"))
+                    fig.add_trace(go.Scatter(x=out["platt_mean"], y=out["platt_fraction"], name="Platt", mode="lines+markers"))
+                    fig.add_trace(go.Scatter(x=[0, 1], y=[0, 1], name="Perfect", line=dict(dash="dash")))
+                    fig.update_layout(title="Calibration", xaxis_title="Predicted probability", yaxis_title="Observed frequency")
+                    st.plotly_chart(fig, use_container_width=True)
+            except Exception as exc:
+                st.error(str(exc))
+
+
+def render_workbench_validation_gaps(df: pd.DataFrame, target: str, features: list[str], task: str) -> None:
+    """Items 22-25 and 31, 37 on the workbench."""
+    st.markdown("---")
+    st.subheader("Train, validation, and one-use test")
+    st.caption("Use validation for model changes. Score the test set only once.")
+    if st.button("Create workbench split", key="wb_tvt"):
+        st.session_state.wb_tvt = train_val_test_split(df[features], df[target])
+        st.session_state.wb_test_used = False
+        X_train, X_val, X_test, y_train, y_val, y_test = st.session_state.wb_tvt
+        st.write({"train": len(X_train), "validation": len(X_val), "test": len(X_test)})
+
+    st.subheader("Group holdout")
+    group_col = st.selectbox("Any group column", list(df.columns), key="wb_group_col")
+    if st.button("Split by group", key="wb_group_run"):
+        tr, te = group_holdout_split(df, group_col)
+        st.write(f"{len(tr)} train rows, {len(te)} test rows.")
+
+    st.subheader("Null-model leakage test")
+    if st.button("Fit shuffled target", key="null_run"):
+        result = null_model_leakage_test(df[features], df[target], task)
+        if result["leakage_suspected"]:
+            st.warning(f"Shuffled-target score is still {result['null_score']:.3f}. Leakage is suspected.")
+        else:
+            st.success(f"Shuffled-target score is {result['null_score']:.3f}. No strong leakage signal.")
+
+    st.subheader("Bayesian hyperparameter search")
+    n_iter = st.slider("Bayesian iterations", 5, 25, 10, key="bayes_iter")
+    if st.button("Run Bayesian search", key="bayes_run"):
+        with st.spinner("Searching..."):
+            try:
+                result = bayesian_tune(df[features], df[target], task, n_iter=n_iter)
+                st.success(f"Best CV score {result['best_score']:.4f}")
+                st.json(result["best_params"])
+            except Exception as exc:
+                st.error(str(exc))
+
+    st.subheader("Distance-weighted KNN and adaptive k")
+    st.caption("Neighbors are weighted by distance. k shrinks when the neighbor set is mixed.")
+    if task == "classification" and st.button("Fit adaptive KNN", key="wb_knn"):
+        try:
+            result = fit_extra_model("Distance-weighted KNN", df[features], df[target].astype(str), "classification")
+            st.json({k: v for k, v in result.items() if k != "model"})
+        except Exception as exc:
+            st.error(str(exc))
+
+    st.subheader("Focal loss for imbalance")
+    st.caption("Easy majority-class rows are down-weighted, in addition to SMOTE and class weights.")
+    gamma = st.slider("Focal gamma", 0.0, 5.0, 2.0, 0.5, key="wb_focal")
+    if task == "classification" and st.button("Train with focal weights", key="wb_focal_run"):
+        try:
+            result = fit_extra_model("Focal loss", df[features], df[target].astype(str), "classification", gamma=gamma)
+            st.json({k: v for k, v in result.items() if k != "model"})
+        except Exception as exc:
+            st.error(str(exc))
+
+    st.subheader("Active-learning label queue")
+    label_col = st.selectbox("Label column", list(df.columns), key="al_label")
+    if st.button("Rank low-confidence rows", key="al_run"):
+        from sklearn.ensemble import RandomForestClassifier
+        labeled = df[df[label_col].notna()]
+        unlabeled = df[df[label_col].isna()]
+        if labeled.empty or unlabeled.empty:
+            st.info("Need both labeled rows and rows with a blank label.")
+        else:
+            feats = [c for c in features if c != label_col]
+            model = fit_extra_model  # keep import used
+            pipe_y = labeled[label_col].astype(str)
+            numeric = labeled[feats].select_dtypes(include=np.number)
+            if numeric.empty:
+                st.info("Active learning needs numeric features.")
+            else:
+                clf = RandomForestClassifier(n_estimators=60, random_state=42)
+                clf.fit(numeric.fillna(numeric.median()), pipe_y)
+                proba = clf.predict_proba(unlabeled[numeric.columns].fillna(numeric.median()))
+                confidence = proba.max(axis=1)
+                queue = unlabeled.copy()
+                queue["confidence"] = confidence
+                queue = queue.sort_values("confidence")
+                st.dataframe(queue.head(20), use_container_width=True)
+                edit_idx = st.selectbox("Row to label", queue.head(20).index.tolist(), key="al_row")
+                new_label = st.text_input("Label", key="al_new_label")
+                if st.button("Save label", key="al_save") and new_label:
+                    updated = df.copy()
+                    updated.loc[edit_idx, label_col] = new_label
+                    st.session_state.processed_df = updated
+                    st.success("Label saved. Rank the queue again before the next fit.")
+
+
+def render_prediction_uncertainty(df: pd.DataFrame) -> None:
+    st.markdown("---")
+    st.subheader("Conformal prediction risk")
+    st.caption("A single label or point value does not show how sure the model is.")
+    model = st.session_state.get("best_model")
+    features = st.session_state.get("ml_feature_names")
+    target = st.session_state.get("ml_target_name")
+    if model is None or not features or target not in df.columns:
+        st.info("Train a model first.")
+        return
+    alpha = st.slider("Miscoverage", 0.05, 0.3, 0.1, 0.05, key="conformal_alpha")
+    if st.button("Build conformal interval", key="conformal_run"):
+        try:
+            from sklearn.model_selection import train_test_split
+            X_cal, X_new, y_cal, _ = train_test_split(df[features], df[target], test_size=0.3, random_state=42)
+            if st.session_state.get("best_model_type") == "classification":
+                st.info("For classification, the conformal radius uses absolute error on the encoded label.")
+                le = st.session_state.get("label_encoder")
+                y_cal = le.transform(y_cal.astype(str)) if le is not None else y_cal
+            out = conformal_interval(model, X_cal, y_cal, X_new.head(10), alpha=alpha)
+            st.write(f"Interval radius: {out['radius']:.4f} at alpha {alpha}.")
+            st.dataframe(pd.DataFrame({"prediction": out["prediction"], "lower": out["lower"], "upper": out["upper"]}), use_container_width=True)
         except Exception as exc:
             st.error(str(exc))
 

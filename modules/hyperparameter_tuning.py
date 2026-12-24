@@ -132,6 +132,13 @@ def tune_model(
     return {"task": task, "results": all_results, "best": best_result}
 
 
+def bayesian_tune_model(X: pd.DataFrame, y: pd.Series, task: str = "regression", n_iter: int = 12) -> dict[str, Any]:
+    """Bayesian search over continuous forest hyperparameters."""
+    from modules.gap_ml_tools import bayesian_tune
+
+    return bayesian_tune(X, y, task=task, n_iter=n_iter)
+
+
 def automl_lite(
     df: pd.DataFrame,
     target: str,

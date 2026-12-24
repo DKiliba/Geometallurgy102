@@ -6953,6 +6953,8 @@ def page_ml():
         render_ml_leakage_audit(df, target, features, strategy)
         from ui.gap_panels import render_ml_plot_gaps
         render_ml_plot_gaps(df, target, features, task)
+        from ui.gap_panels import render_ml_validation_and_models
+        render_ml_validation_and_models(df, target, features, task)
     except Exception as gap_exc:
         st.warning(f"Machine learning checks could not be shown: {gap_exc}")
     
@@ -7078,6 +7080,12 @@ def page_predictions():
         
         if st.button("Go to Reverse Engineering", type="primary"):
             st.switch_page("🧠 Reverse Engineering")
+
+    try:
+        from ui.gap_panels import render_prediction_uncertainty
+        render_prediction_uncertainty(df)
+    except Exception as gap_exc:
+        st.warning(f"Conformal prediction could not be shown: {gap_exc}")
 
 
 # -----------------------------
