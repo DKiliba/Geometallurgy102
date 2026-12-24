@@ -17,6 +17,16 @@ from modules.data_quality_gaps import (
 )
 from modules.feature_engineering import FeatureEngineer, column_skew, stationarity_report
 from modules.unsupervised_learning import run_sparse_random_projection
+from modules.gap_cluster import (
+    autoencoder_reconstruction,
+    run_agglomerative,
+    run_breathing_kmeans,
+    run_dbscan_pp,
+    run_gmm,
+    run_kernel_pca,
+    run_tsne,
+    run_umap_view,
+)
 from modules.gap_ml_tools import (
     bayesian_tune,
     calibration_and_platt,
@@ -718,6 +728,246 @@ def render_prediction_uncertainty(df: pd.DataFrame) -> None:
             st.dataframe(pd.DataFrame({"prediction": out["prediction"], "lower": out["lower"], "upper": out["upper"]}), use_container_width=True)
         except Exception as exc:
             st.error(str(exc))
+
+
+def render_domaining_cluster_gaps(df: pd.DataFrame) -> None:
+    """Items 41-47, plus autoencoder review."""
+    st.markdown("---")
+    st.subheader("Further clustering and projection")
+    numeric = df.select_dtypes(include=np.number).columns.tolist()
+    cols = st.multiselect("Columns", numeric, default=numeric[: min(4, len(numeric))], key="cluster_gap_cols")
+    if len(cols) < 2:
+        st.info("Select at least two numeric columns.")
+        return
+
+    k = st.slider("Clusters or components", 2, 8, 3, key="cluster_gap_k")
+    c1, c2, c3 = st.columns(3)
+    if c1.button("Gaussian mixture", key="gmm_run"):
+        out = run_gmm(df, cols, n_components=k)
+        st.write(f"Soft assignments. Mean top probability: {np.mean(out['max_probability']):.3f}")
+        st.dataframe(pd.DataFrame({"row": out["index"], "cluster": out["labels"]}).head(20), use_container_width=True)
+    if c2.button("Agglomerative clustering", key="agg_run"):
+        out = run_agglomerative(df, cols, n_clusters=k)
+        st.write(f"Connectivity clustering with {out['linkage']} linkage.")
+        st.dataframe(pd.Series(out["labels"]).value_counts().rename("rows"), use_container_width=True)
+    if c3.button("Breathing K-Means", key="breath_run"):
+        out = run_breathing_kmeans(df, cols, n_clusters=k)
+        st.write("Breathing K-Means split and merged clusters instead of only repeating random starts.")
+        st.dataframe(pd.Series(out["labels"]).value_counts().rename("rows"), use_container_width=True)
+
+    if st.button("Kernel PCA", key="kpca_run"):
+        out = run_kernel_pca(df, cols)
+        comp = pd.DataFrame(out["components"], columns=["KPC1", "KPC2"])
+        st.plotly_chart(px.scatter(comp, x="KPC1", y="KPC2", title="Kernel PCA"), use_container_width=True)
+
+    perplexity = st.slider("t-SNE perplexity", 5, 50, 30, key="tsne_perp")
+    exaggeration = st.slider("t-SNE early exaggeration", 4, 24, 12, key="tsne_exag")
+    if st.button("t-SNE view", key="tsne_run"):
+        out = run_tsne(df, cols, perplexity=perplexity, early_exaggeration=exaggeration)
+        comp = pd.DataFrame(out["components"], columns=["x", "y"])
+        st.plotly_chart(px.scatter(comp, x="x", y="y", title="t-SNE"), use_container_width=True)
+        st.warning("Projected shapes and gaps are not the original cluster geometry.")
+    if st.button("UMAP view", key="umap_run"):
+        out = run_umap_view(df, cols)
+        comp = pd.DataFrame(out["components"], columns=["x", "y"])
+        st.plotly_chart(px.scatter(comp, x="x", y="y", title=out["method"]), use_container_width=True)
+        st.warning("A neighbor projection can show gaps that are not present in the original columns.")
+
+    if st.button("Autoencoder reconstruction error", key="ae_run"):
+        out = autoencoder_reconstruction(df, cols)
+        st.metric("Mean reconstruction error", f"{out['mean_error']:.4f}")
+        flagged = pd.DataFrame({"row": out["index"], "error": out["reconstruction_error"], "anomaly": out["anomaly"]})
+        st.dataframe(flagged.sort_values("error", ascending=False).head(20), use_container_width=True, hide_index=True)
+
+    eps = st.slider("DBSCAN++ eps", 0.2, 2.0, 0.8, key="dbpp_eps")
+    if st.button("DBSCAN++", key="dbpp_run"):
+        out = run_dbscan_pp(df, cols, eps=eps)
+        st.write(f"Clusters: {out['n_clusters']}. Noise: {out['noise_points']}. Sampled rows: {out['sampled_rows']}.")
+
+
+def render_visualization_embeddings(df: pd.DataFrame) -> None:
+    st.markdown("---")
+    st.subheader("t-SNE and UMAP views")
+    numeric = df.select_dtypes(include=np.number).columns.tolist()
+    cols = st.multiselect("Columns", numeric, default=numeric[: min(4, len(numeric))], key="viz_embed_cols")
+    if len(cols) < 2:
+        return
+    if st.button("Show t-SNE", key="viz_tsne"):
+        out = run_tsne(df, cols)
+        comp = pd.DataFrame(out["components"], columns=["x", "y"])
+        st.plotly_chart(px.scatter(comp, x="x", y="y", title="t-SNE"), use_container_width=True)
+        st.warning("Projected shapes and gaps are not the original cluster geometry.")
+    if st.button("Show UMAP", key="viz_umap"):
+        out = run_umap_view(df, cols)
+        comp = pd.DataFrame(out["components"], columns=["x", "y"])
+        st.plotly_chart(px.scatter(comp, x="x", y="y", title=out["method"]), use_container_width=True)
+        st.warning("A neighbor projection can show gaps that are not present in the original columns.")
+
+
+def render_statistics_autoencoder(df: pd.DataFrame) -> None:
+    st.subheader("Autoencoder outlier review")
+    numeric = df.select_dtypes(include=np.number).columns.tolist()
+    cols = st.multiselect("Columns", numeric, default=numeric[: min(4, len(numeric))], key="stats_ae_cols")
+    if st.button("Flag high reconstruction error", key="stats_ae_run") and len(cols) >= 2:
+        out = autoencoder_reconstruction(df, cols)
+        st.write(f"Anomaly cutoff: {out['cutoff']:.4f}")
+        flagged = pd.DataFrame({"row": out["index"], "error": out["reconstruction_error"], "anomaly": out["anomaly"]})
+        st.dataframe(flagged[flagged["anomaly"]], use_container_width=True, hide_index=True)
+
+
+def render_monitoring_gaps(reference_df: pd.DataFrame, current_df: pd.DataFrame, features: list[str]) -> None:
+    from modules.model_monitoring import bhattacharyya_distance, feature_drift_report, multivariate_covariate_shift
+    from modules.gap_plots import ks_plot_data
+
+    st.markdown("---")
+    st.subheader("KS plot")
+    if features:
+        col = st.selectbox("Feature for KS plot", features, key="mon_ks_col")
+        if st.button("Draw monitoring KS plot", key="mon_ks_run"):
+            data = ks_plot_data(reference_df[col], current_df[col])
+            fig = go.Figure()
+            fig.add_trace(go.Scatter(x=data["x"], y=data["cdf_a"], name="Reference"))
+            fig.add_trace(go.Scatter(x=data["x"], y=data["cdf_b"], name="Current"))
+            if data["gap_x"] is not None:
+                fig.add_vline(x=data["gap_x"], line_dash="dash", annotation_text=f"gap {data['gap']:.3f}")
+            st.plotly_chart(fig, use_container_width=True)
+
+    st.subheader("Bhattacharyya distance")
+    if features and st.button("Score Bhattacharyya distance", key="bhatt_run"):
+        rows = [{"feature": col, "bhattacharyya": bhattacharyya_distance(reference_df[col], current_df[col])} for col in features]
+        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+
+    st.subheader("Multivariate covariate-shift check")
+    st.caption("Reconstruction error can rise even when each feature's own distribution looks unchanged.")
+    if features and st.button("Check joint shift", key="multi_shift_run"):
+        try:
+            result = multivariate_covariate_shift(reference_df, current_df, features)
+            st.json(result)
+            if result["shift_detected"]:
+                st.warning("Current reconstruction error is well above the reference loss.")
+            else:
+                st.success("Joint reconstruction error is close to the reference.")
+        except Exception as exc:
+            st.error(str(exc))
+
+    st.subheader("Shadow, canary, A/B, and interleaved tests")
+    mode = st.radio("Production test", ["Shadow", "Canary", "A/B", "Interleaved"], horizontal=True, key="prod_test_mode")
+    st.caption("Shadow logs the candidate without replacing the current model. Canary and A/B score only a slice of new rows. Interleaved alternates rows.")
+    if st.button("Run production comparison", key="prod_test_run") and features:
+        from sklearn.ensemble import RandomForestRegressor
+        target = st.selectbox("Target for the comparison", [c for c in current_df.columns if c not in features] or list(current_df.columns), key="prod_target")
+        # The selectbox above is after the button, so read session or default.
+    target_options = [c for c in current_df.columns if pd.api.types.is_numeric_dtype(current_df[c])]
+    if target_options:
+        target = st.selectbox("Comparison target", target_options, key="prod_target_pick")
+        if st.button("Compare candidate with current model", key="prod_compare"):
+            from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor
+            from sklearn.metrics import mean_absolute_error
+            X = current_df[features].select_dtypes(include=np.number).fillna(0)
+            y = pd.to_numeric(current_df[target], errors="coerce")
+            mask = y.notna()
+            X, y = X.loc[mask], y.loc[mask]
+            if len(X) < 10:
+                st.info("Need more numeric rows.")
+            else:
+                current = RandomForestRegressor(n_estimators=40, random_state=42).fit(X, y)
+                candidate = GradientBoostingRegressor(random_state=42).fit(X, y)
+                if mode == "Shadow":
+                    scored = pd.DataFrame({"current": current.predict(X), "candidate": candidate.predict(X)})
+                    st.dataframe(scored.head(20), use_container_width=True)
+                    st.success("Candidate scores were logged. The current model was not replaced.")
+                elif mode == "Canary":
+                    slice_n = max(1, len(X) // 10)
+                    st.metric("Canary candidate MAE", f"{mean_absolute_error(y.iloc[:slice_n], candidate.predict(X.iloc[:slice_n])):.4f}")
+                elif mode == "A/B":
+                    half = len(X) // 2
+                    st.metric("A current MAE", f"{mean_absolute_error(y.iloc[:half], current.predict(X.iloc[:half])):.4f}")
+                    st.metric("B candidate MAE", f"{mean_absolute_error(y.iloc[half:], candidate.predict(X.iloc[half:])):.4f}")
+                else:
+                    current_rows = X.iloc[::2]
+                    cand_rows = X.iloc[1::2]
+                    st.metric("Interleaved current MAE", f"{mean_absolute_error(y.iloc[::2], current.predict(current_rows)):.4f}")
+                    st.metric("Interleaved candidate MAE", f"{mean_absolute_error(y.iloc[1::2], candidate.predict(cand_rows)):.4f}")
+
+
+def render_graph_features(df: pd.DataFrame) -> None:
+    st.markdown("---")
+    st.subheader("Graph degree and centrality features")
+    st.caption("Use this when the table can be read as nodes and edges.")
+    cols = list(df.columns)
+    source = st.selectbox("Source column", cols, key="graph_src")
+    target = st.selectbox("Target column", cols, index=min(1, len(cols) - 1), key="graph_tgt")
+    if st.button("Add graph features", key="graph_run"):
+        import networkx as nx
+        graph = nx.from_pandas_edgelist(df, source=source, target=target, create_using=nx.DiGraph)
+        degree = dict(graph.degree())
+        in_degree = dict(graph.in_degree())
+        out_degree = dict(graph.out_degree())
+        between = nx.betweenness_centrality(graph)
+        close = nx.closeness_centrality(graph)
+        try:
+            eigen = nx.eigenvector_centrality(graph, max_iter=200)
+        except Exception:
+            eigen = {node: np.nan for node in graph.nodes}
+        out = df.copy()
+        out["graph_degree"] = out[source].map(degree)
+        out["graph_in_degree"] = out[source].map(in_degree)
+        out["graph_out_degree"] = out[source].map(out_degree)
+        out["graph_betweenness"] = out[source].map(between)
+        out["graph_closeness"] = out[source].map(close)
+        out["graph_eigenvector"] = out[source].map(eigen)
+        st.session_state.processed_df = out
+        st.success("Added degree and centrality columns for the source node.")
+        st.dataframe(out[[source, "graph_degree", "graph_betweenness", "graph_closeness", "graph_eigenvector"]].head(20), use_container_width=True)
+
+
+def render_confounder_review(df: pd.DataFrame) -> None:
+    st.markdown("---")
+    st.subheader("Confounder review")
+    st.caption("Compare an association with and without a control column before treating a correlation as a cause.")
+    numeric = df.select_dtypes(include=np.number).columns.tolist()
+    if len(numeric) < 3:
+        st.info("Need at least three numeric columns.")
+        return
+    x = st.selectbox("Association column", numeric, key="conf_x")
+    y = st.selectbox("Outcome column", [c for c in numeric if c != x], key="conf_y")
+    control = st.selectbox("Control column", [c for c in numeric if c not in (x, y)], key="conf_c")
+    if st.button("Compare association", key="conf_run"):
+        pair = df[[x, y, control]].dropna()
+        raw = float(pair[x].corr(pair[y]))
+        # Partial correlation via residual regression.
+        from sklearn.linear_model import LinearRegression
+        rx = pair[x] - LinearRegression().fit(pair[[control]], pair[x]).predict(pair[[control]])
+        ry = pair[y] - LinearRegression().fit(pair[[control]], pair[y]).predict(pair[[control]])
+        partial = float(pd.Series(rx).corr(pd.Series(ry)))
+        st.metric("Correlation", f"{raw:.3f}")
+        st.metric("Correlation after control", f"{partial:.3f}")
+        if abs(partial) < abs(raw) * 0.5:
+            st.warning("The association weakens after the control. The control may explain part of the raw correlation.")
+        else:
+            st.info("The association stays similar after the control.")
+
+
+def render_onnx_export() -> None:
+    st.subheader("ONNX export")
+    model = st.session_state.get("best_model")
+    features = st.session_state.get("ml_feature_names") or []
+    if model is None:
+        st.info("Train a model first.")
+        return
+    if st.button("Export fitted pipeline to ONNX", key="onnx_run"):
+        try:
+            from skl2onnx import convert_sklearn
+            from skl2onnx.common.data_types import FloatTensorType
+            initial = [("float_input", FloatTensorType([None, len(features)]))]
+            onx = convert_sklearn(model, initial_types=initial)
+            st.download_button("Download ONNX", data=onx.SerializeToString(), file_name="danalytica_model.onnx")
+        except Exception as exc:
+            st.error(f"ONNX export needs a numeric pipeline and skl2onnx. {exc}")
+
+
+def render_dataset_snapshot_note() -> None:
+    st.caption("Saving an experiment also stores the dataset snapshot used for that run, not only a hash.")
 
 
 TREE_LIKE_MODELS = {

@@ -65,6 +65,11 @@ class ExperimentTracker:
                 pickle.dump(model, f)
             record["model_path"] = model_path
 
+        if df is not None:
+            snapshot_path = os.path.join(self.storage_dir, f"{exp_id}_dataset.csv")
+            df.to_csv(snapshot_path, index=False)
+            record["dataset_snapshot"] = snapshot_path
+
         meta_path = os.path.join(self.storage_dir, f"{exp_id}.json")
         with open(meta_path, "w", encoding="utf-8") as f:
             json.dump(record, f, indent=2, default=str)

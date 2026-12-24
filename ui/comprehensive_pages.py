@@ -155,6 +155,8 @@ def page_feature_engineering():
 
     from ui.gap_panels import render_feature_engineering_gaps
     render_feature_engineering_gaps(_get_df())
+    from ui.gap_panels import render_graph_features
+    render_graph_features(_get_df())
 
 
 def page_ml_workbench():
@@ -285,6 +287,9 @@ def page_ml_workbench():
                 task=task, model=st.session_state.best_model, df=df,
             )
             st.success(f"Saved experiment {exp_id}")
+            st.caption("The dataset snapshot for this run was stored with the experiment.")
+        from ui.gap_panels import render_dataset_snapshot_note
+        render_dataset_snapshot_note()
         exps = tracker.list_experiments()
         if not exps.empty:
             st.dataframe(exps, use_container_width=True)
@@ -379,6 +384,8 @@ def page_domaining():
     from ui.gap_panels import render_domaining_sparse_projection, render_domaining_plot_gaps
     render_domaining_sparse_projection(df)
     render_domaining_plot_gaps(df)
+    from ui.gap_panels import render_domaining_cluster_gaps
+    render_domaining_cluster_gaps(df)
 
 
 def page_metallurgical_response():
@@ -747,3 +754,7 @@ def page_model_monitoring():
             st.dataframe(pd.DataFrame(decay["alerts"]), use_container_width=True)
         else:
             st.success("Model performance stable")
+
+    if ref_df is not None and features:
+        from ui.gap_panels import render_monitoring_gaps
+        render_monitoring_gaps(ref_df, current_df, features)

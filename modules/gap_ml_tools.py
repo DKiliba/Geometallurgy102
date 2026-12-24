@@ -88,7 +88,8 @@ def bayesian_tune(X: pd.DataFrame, y: pd.Series, task: str, n_iter: int = 12) ->
     }
     if task == "regression":
         space["model__max_features"] = Real(0.3, 1.0)
-    search = BayesSearchCV(pipe, space, n_iter=n_iter, cv=3, random_state=42, n_jobs=1)
+    cv = 3 if len(X) >= 15 else 2
+    search = BayesSearchCV(pipe, space, n_iter=n_iter, cv=cv, random_state=42, n_jobs=1)
     search.fit(X, y)
     return {"best_params": dict(search.best_params_), "best_score": float(search.best_score_), "pipeline": search.best_estimator_}
 

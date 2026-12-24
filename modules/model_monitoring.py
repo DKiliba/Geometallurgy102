@@ -70,6 +70,37 @@ def feature_drift_report(
     return pd.DataFrame(rows)
 
 
+def bhattacharyya_distance(reference: pd.Series, current: pd.Series, n_bins: int = 10) -> float:
+    ref = pd.to_numeric(reference, errors="coerce").dropna()
+    cur = pd.to_numeric(current, errors="coerce").dropna()
+    if len(ref) < n_bins or len(cur) < n_bins:
+        return float("nan")
+    bins = np.linspace(min(ref.min(), cur.min()), max(ref.max(), cur.max()), n_bins + 1)
+    p, _ = np.histogram(ref, bins=bins, density=False)
+    q, _ = np.histogram(cur, bins=bins, density=False)
+    p = p / max(p.sum(), 1)
+    q = q / max(q.sum(), 1)
+    coeff = float(np.sum(np.sqrt(p * q)))
+    coeff = min(max(coeff, 1e-12), 1.0)
+    return round(float(-np.log(coeff)), 4)
+
+
+def multivariate_covariate_shift(reference_df: pd.DataFrame, current_df: pd.DataFrame, columns: list[str]) -> dict[str, Any]:
+    """Compare reconstruction error of current rows with the training reconstruction loss."""
+    from modules.gap_cluster import autoencoder_reconstruction
+
+    ref = autoencoder_reconstruction(reference_df, columns)
+    cur = autoencoder_reconstruction(current_df, columns)
+    ref_mean = ref["mean_error"]
+    cur_mean = cur["mean_error"]
+    return {
+        "reference_reconstruction": ref_mean,
+        "current_reconstruction": cur_mean,
+        "shift_ratio": None if ref_mean == 0 else cur_mean / ref_mean,
+        "shift_detected": cur_mean > ref_mean * 1.5,
+    }
+
+
 def model_performance_decay(
     reference_metrics: dict[str, float],
     current_metrics: dict[str, float],

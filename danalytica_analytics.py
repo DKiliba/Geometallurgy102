@@ -3208,6 +3208,12 @@ def page_visualizations():
         # End of Chart Builder expander
     # End of container
 
+    try:
+        from ui.gap_panels import render_visualization_embeddings
+        render_visualization_embeddings(df)
+    except Exception as gap_exc:
+        st.warning(f"Embedding views could not be shown: {gap_exc}")
+
 
 def page_statistics():
     # Import required modules
@@ -3230,6 +3236,9 @@ def page_statistics():
         from ui.gap_panels import render_statistics_stationarity, render_statistics_association_gaps
         render_statistics_stationarity(df)
         render_statistics_association_gaps(df)
+        from ui.gap_panels import render_statistics_autoencoder, render_confounder_review
+        render_statistics_autoencoder(df)
+        render_confounder_review(df)
     except Exception as gap_exc:
         st.warning(f"Statistics checks could not be shown: {gap_exc}")
 
@@ -7084,8 +7093,10 @@ def page_predictions():
     try:
         from ui.gap_panels import render_prediction_uncertainty
         render_prediction_uncertainty(df)
+        from ui.gap_panels import render_onnx_export
+        render_onnx_export()
     except Exception as gap_exc:
-        st.warning(f"Conformal prediction could not be shown: {gap_exc}")
+        st.warning(f"Prediction tools could not be shown: {gap_exc}")
 
 
 # -----------------------------
