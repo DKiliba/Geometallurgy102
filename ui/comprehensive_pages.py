@@ -153,6 +153,9 @@ def page_feature_engineering():
         if log:
             st.dataframe(pd.DataFrame({"feature": log}), use_container_width=True)
 
+    from ui.gap_panels import render_feature_engineering_gaps
+    render_feature_engineering_gaps(_get_df())
+
 
 def page_ml_workbench():
     st.header("Model workbench")
@@ -368,6 +371,9 @@ def page_domaining():
         if st.button("Run DBSCAN"):
             db = run_dbscan(df, features, eps=eps, min_samples=min_s)
             st.write(f"Clusters: {db['n_clusters']}, Noise points: {db['noise_points']}")
+
+    from ui.gap_panels import render_domaining_sparse_projection
+    render_domaining_sparse_projection(df)
 
 
 def page_metallurgical_response():

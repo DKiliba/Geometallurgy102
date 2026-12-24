@@ -3219,8 +3219,10 @@ def page_statistics():
     try:
         from ui.gap_panels import render_statistics_quality_gaps
         render_statistics_quality_gaps(df)
+        from ui.gap_panels import render_statistics_stationarity
+        render_statistics_stationarity(df)
     except Exception as gap_exc:
-        st.warning(f"Mahalanobis outlier score could not be shown: {gap_exc}")
+        st.warning(f"Statistics checks could not be shown: {gap_exc}")
 
     # Navigation tabs with emojis and professional styling
     tabs = st.tabs([
@@ -5891,10 +5893,24 @@ def page_ml():
     # Preprocess: numeric and categorical
     num_feats = X.select_dtypes(include=np.number).columns.tolist()
     cat_feats = [c for c in X.columns if c not in num_feats]
+    try:
+        from sklearn.preprocessing import MinMaxScaler
+        from ui.gap_panels import TREE_LIKE_MODELS, ml_preprocessor_controls
+        scaler_choice, skip_tree_scale = ml_preprocessor_controls()
+    except Exception:
+        MinMaxScaler = None
+        TREE_LIKE_MODELS = set()
+        scaler_choice, skip_tree_scale = "Standardize", False
 
+    scaler = StandardScaler()
+    if scaler_choice == "Min-max" and MinMaxScaler is not None:
+        scaler = MinMaxScaler()
     num_transformer = Pipeline(steps=[
         ("imputer", SimpleImputer(strategy="median")),
-        ("scaler", StandardScaler())
+        ("scaler", scaler)
+    ])
+    num_transformer_unscaled = Pipeline(steps=[
+        ("imputer", SimpleImputer(strategy="median")),
     ])
     cat_transformer = Pipeline(steps=[
         ("imputer", SimpleImputer(strategy="most_frequent")),
@@ -5904,6 +5920,12 @@ def page_ml():
     preprocessor = ColumnTransformer(
         transformers=[
             ("num", num_transformer, num_feats),
+            ("cat", cat_transformer, cat_feats)
+        ]
+    )
+    preprocessor_unscaled = ColumnTransformer(
+        transformers=[
+            ("num", num_transformer_unscaled, num_feats),
             ("cat", cat_transformer, cat_feats)
         ]
     )
@@ -6007,7 +6029,8 @@ def page_ml():
     trained_models = {}
 
     for i, (name, est) in enumerate(model_specs.items(), start=1):
-        pipe = Pipeline(steps=[("preprocess", preprocessor), ("model", est)])
+        use_pre = preprocessor_unscaled if skip_tree_scale and name in TREE_LIKE_MODELS else preprocessor
+        pipe = Pipeline(steps=[("preprocess", use_pre), ("model", est)])
         try:
             pipe.fit(X_train, y_train)
             y_pred = pipe.predict(X_test)

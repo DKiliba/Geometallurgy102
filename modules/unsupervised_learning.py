@@ -10,6 +10,7 @@ from sklearn.cluster import KMeans, DBSCAN
 from sklearn.decomposition import PCA
 from sklearn.preprocessing import StandardScaler
 from sklearn.metrics import silhouette_score
+from sklearn.random_projection import SparseRandomProjection
 
 
 def run_pca(df: pd.DataFrame, columns: list[str], n_components: int = 2) -> dict[str, Any]:
@@ -59,6 +60,22 @@ def run_dbscan(df: pd.DataFrame, columns: list[str], eps: float = 0.5, min_sampl
         "index": X.index.tolist(),
         "n_clusters": n_clusters,
         "noise_points": int((labels == -1).sum()),
+    }
+
+
+def run_sparse_random_projection(df: pd.DataFrame, columns: list[str], n_components: int = 2) -> dict[str, Any]:
+    """Reduce a wide numeric table while roughly preserving distances."""
+    X = df[columns].dropna()
+    scaler = StandardScaler()
+    Xs = scaler.fit_transform(X)
+    n_components = min(n_components, Xs.shape[1], Xs.shape[0])
+    projector = SparseRandomProjection(n_components=n_components, random_state=42)
+    components = projector.fit_transform(Xs)
+    return {
+        "components": components.tolist(),
+        "index": X.index.tolist(),
+        "n_components": int(n_components),
+        "density": float(projector.density_),
     }
 
 

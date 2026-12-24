@@ -108,8 +108,137 @@ class FeatureEngineer:
                     return pairs
         return pairs
 
+    def encode_categorical(
+        self,
+        column: str,
+        method: str = "dummy",
+        drop_first: bool = False,
+        ordinal_order: list[str] | None = None,
+    ) -> "FeatureEngineer":
+        """Dummy, effect, label, ordinal, count, frequency, or binary encoding."""
+        if column not in self.df.columns:
+            return self
+        series = self.df[column].astype(str).fillna("missing")
+        method = method.lower()
+        if method in ("dummy", "onehot", "one-hot"):
+            dummies = pd.get_dummies(series, prefix=column, drop_first=drop_first, dtype=float)
+            for name in dummies.columns:
+                self.df[name] = dummies[name]
+                self.applied.append(name)
+        elif method == "effect":
+            dummies = pd.get_dummies(series, prefix=column, drop_first=False, dtype=float)
+            if dummies.shape[1] >= 2:
+                baseline = dummies.columns[-1]
+                for name in dummies.columns[:-1]:
+                    effect_name = f"{name}_effect"
+                    self.df[effect_name] = dummies[name] - dummies[baseline]
+                    self.applied.append(effect_name)
+        elif method == "label":
+            codes, _ = pd.factorize(series)
+            name = f"{column}_label"
+            self.df[name] = codes
+            self.applied.append(name)
+        elif method == "ordinal":
+            order = ordinal_order or sorted(series.unique())
+            mapping = {value: i for i, value in enumerate(order)}
+            name = f"{column}_ordinal"
+            self.df[name] = series.map(mapping).astype(float)
+            self.applied.append(name)
+        elif method in ("count", "frequency"):
+            counts = series.value_counts()
+            name = f"{column}_{method}"
+            values = series.map(counts).astype(float)
+            if method == "frequency":
+                values = values / max(len(series), 1)
+            self.df[name] = values
+            self.applied.append(name)
+        elif method == "binary":
+            codes, uniques = pd.factorize(series)
+            width = max(1, int(np.ceil(np.log2(max(len(uniques), 2)))))
+            for bit in range(width):
+                name = f"{column}_bin_{bit}"
+                self.df[name] = ((codes >> bit) & 1).astype(float)
+                self.applied.append(name)
+        return self
+
+    def add_cyclical(self, column: str, period: float) -> "FeatureEngineer":
+        values = pd.to_numeric(self.df[column], errors="coerce")
+        self.df[f"{column}_sin"] = np.sin(2 * np.pi * values / period)
+        self.df[f"{column}_cos"] = np.cos(2 * np.pi * values / period)
+        self.applied.extend([f"{column}_sin", f"{column}_cos"])
+        return self
+
+    def discretize(self, column: str, bins: int = 4, strategy: str = "equal_width") -> "FeatureEngineer":
+        values = pd.to_numeric(self.df[column], errors="coerce")
+        if strategy == "equal_frequency":
+            cats = pd.qcut(values, q=bins, duplicates="drop")
+        else:
+            cats = pd.cut(values, bins=bins)
+        name = f"{column}_bin"
+        self.df[name] = cats.astype(str)
+        dummies = pd.get_dummies(self.df[name], prefix=name, dtype=float)
+        for dummy in dummies.columns:
+            self.df[dummy] = dummies[dummy]
+            self.applied.append(dummy)
+        self.applied.append(name)
+        return self
+
+    def scale_columns(self, columns: list[str], method: str = "standard") -> "FeatureEngineer":
+        from sklearn.preprocessing import MinMaxScaler, StandardScaler
+
+        scaler = MinMaxScaler() if method == "minmax" else StandardScaler()
+        present = [c for c in columns if c in self.df.columns]
+        if not present:
+            return self
+        scaled = scaler.fit_transform(self.df[present].apply(pd.to_numeric, errors="coerce"))
+        for i, col in enumerate(present):
+            name = f"{col}_{method}"
+            self.df[name] = scaled[:, i]
+            self.applied.append(name)
+        return self
+
+    def add_difference(self, column: str, relative: bool = False) -> "FeatureEngineer":
+        values = pd.to_numeric(self.df[column], errors="coerce")
+        if relative:
+            name = f"{column}_pct_change"
+            self.df[name] = values.pct_change()
+        else:
+            name = f"{column}_diff"
+            self.df[name] = values.diff()
+        self.applied.append(name)
+        return self
+
     def build(self) -> tuple[pd.DataFrame, list[str]]:
         return self.df, self.applied
+
+
+def column_skew(series: pd.Series) -> float:
+    values = pd.to_numeric(series, errors="coerce").dropna()
+    if len(values) < 3:
+        return 0.0
+    return float(values.skew())
+
+
+def stationarity_report(series: pd.Series) -> dict[str, Any]:
+    """ADF check: a drifting mean or variance is marked not stationary."""
+    from statsmodels.tsa.stattools import adfuller
+
+    values = pd.to_numeric(series, errors="coerce").dropna()
+    if len(values) < 12:
+        return {"stationary": False, "reason": "Need at least 12 values.", "adf_pvalue": None}
+    stat, pvalue, *_ = adfuller(values, autolag="AIC")
+    half = len(values) // 2
+    mean_shift = abs(values.iloc[:half].mean() - values.iloc[half:].mean())
+    var_ratio = (values.iloc[half:].var() + 1e-9) / (values.iloc[:half].var() + 1e-9)
+    stationary = bool(pvalue < 0.05)
+    return {
+        "adf_statistic": float(stat),
+        "adf_pvalue": float(pvalue),
+        "stationary": stationary,
+        "mean_shift": float(mean_shift),
+        "variance_ratio": float(var_ratio),
+        "reason": "ADF rejects a unit root." if stationary else "Mean or variance drifts; difference or percent change is safer.",
+    }
 
 
 def auto_feature_engineering(df: pd.DataFrame, time_col: str | None = None) -> dict[str, Any]:

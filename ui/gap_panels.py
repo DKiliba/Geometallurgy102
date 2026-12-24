@@ -15,6 +15,8 @@ from modules.data_quality_gaps import (
     leaky_variable_flags,
     mahalanobis_scores,
 )
+from modules.feature_engineering import FeatureEngineer, column_skew, stationarity_report
+from modules.unsupervised_learning import run_sparse_random_projection
 
 
 def _df():
@@ -145,3 +147,162 @@ def render_ml_leakage_audit(df: pd.DataFrame, target: str, features: list[str], 
         st.dataframe(pd.DataFrame(warnings), use_container_width=True, hide_index=True)
     else:
         st.success("No leakage warnings for the current target, features, and split.")
+
+
+def render_feature_engineering_gaps(df: pd.DataFrame) -> None:
+    """Items 6-9 and 11 on Feature Engineering."""
+    st.markdown("---")
+    st.subheader("Encodings, cycles, bins, scaling, and stationarity")
+
+    cat_cols = [c for c in df.columns if not pd.api.types.is_numeric_dtype(df[c])]
+    numeric = df.select_dtypes(include=np.number).columns.tolist()
+
+    st.markdown("**Categorical encodings beyond one-hot**")
+    if cat_cols:
+        col = st.selectbox("Categorical column", cat_cols, key="enc_col")
+        method = st.selectbox(
+            "Encoding",
+            ["dummy", "effect", "label", "ordinal", "count", "frequency", "binary"],
+            key="enc_method",
+        )
+        drop_first = st.checkbox("Drop one dummy to avoid the dummy-variable trap", value=True, key="enc_drop")
+        if st.button("Apply encoding", key="enc_run"):
+            fe = FeatureEngineer(df)
+            fe.encode_categorical(col, method=method, drop_first=drop_first)
+            out, applied = fe.build()
+            st.session_state.processed_df = out
+            st.session_state.feature_engineering_log = list(st.session_state.get("feature_engineering_log", [])) + applied
+            st.success(f"Added {applied}")
+    else:
+        st.info("No categorical columns to encode.")
+
+    st.markdown("**Cyclical encoding**")
+    if numeric:
+        cyc_col = st.selectbox("Cycle column (hour, day of week, or month)", numeric, key="cyc_col")
+        period = st.selectbox("Period", [24, 7, 12, 60], key="cyc_period")
+        if st.button("Add sine and cosine", key="cyc_run"):
+            fe = FeatureEngineer(st.session_state.get("processed_df", df))
+            fe.add_cyclical(cyc_col, float(period))
+            out, applied = fe.build()
+            st.session_state.processed_df = out
+            st.success(f"Added {applied}. The end of the cycle now sits next to the start.")
+
+    st.markdown("**Feature discretization**")
+    if numeric:
+        bin_col = st.selectbox("Numeric column to bin", numeric, key="bin_col")
+        bins = st.slider("Number of bins", 2, 20, 4, key="bin_n")
+        strategy = st.radio("Bin rule", ["equal_width", "equal_frequency"], horizontal=True, key="bin_rule")
+        if bins > 10:
+            st.warning("Too many bins can overfit a later model.")
+        if st.button("Bin and one-hot", key="bin_run"):
+            fe = FeatureEngineer(st.session_state.get("processed_df", df))
+            fe.discretize(bin_col, bins=bins, strategy=strategy)
+            out, applied = fe.build()
+            st.session_state.processed_df = out
+            st.success(f"Added {applied}")
+
+    st.markdown("**Scaler choice**")
+    st.caption("Scaling does not remove skew. A skewed column still needs a transform such as log or Box-Cox.")
+    if numeric:
+        scale_cols = st.multiselect("Columns to scale", numeric, default=numeric[: min(4, len(numeric))], key="scale_cols")
+        scale_method = st.radio("Scaler", ["standard", "minmax"], horizontal=True, key="scale_method")
+        skewed = [c for c in scale_cols if abs(column_skew(df[c])) >= 1]
+        if skewed:
+            st.warning("Skewed columns: " + ", ".join(skewed) + ". Scaling will not fix that skew.")
+        if st.button("Add scaled columns", key="scale_run") and scale_cols:
+            fe = FeatureEngineer(st.session_state.get("processed_df", df))
+            fe.scale_columns(scale_cols, method=scale_method)
+            out, applied = fe.build()
+            st.session_state.processed_df = out
+            st.success(f"Added {applied}")
+
+    st.markdown("**Stationarity check and differencing**")
+    if numeric:
+        stat_col = st.selectbox("Time-ordered column", numeric, key="fe_stat_col")
+        if st.button("Check stationarity", key="fe_stat_run"):
+            report = stationarity_report(df[stat_col])
+            st.json(report)
+            if not report.get("stationary"):
+                st.info("The series is not stationary. Add a difference or percent-change feature.")
+        how = st.radio("New feature", ["difference", "percent change"], horizontal=True, key="fe_diff_how")
+        if st.button("Add difference feature", key="fe_diff_run"):
+            fe = FeatureEngineer(st.session_state.get("processed_df", df))
+            fe.add_difference(stat_col, relative=(how == "percent change"))
+            out, applied = fe.build()
+            st.session_state.processed_df = out
+            st.success(f"Added {applied}")
+
+
+def render_statistics_stationarity(df: pd.DataFrame) -> None:
+    st.markdown("---")
+    st.subheader("Stationarity check")
+    numeric = df.select_dtypes(include=np.number).columns.tolist()
+    if not numeric:
+        st.info("No numeric column to test.")
+        return
+    col = st.selectbox("Time-ordered column", numeric, key="stats_stat_col")
+    if st.button("Mark stationary or not", key="stats_stat_run"):
+        report = stationarity_report(df[col])
+        if report.get("stationary"):
+            st.success(f"{col} looks stationary. {report['reason']}")
+        else:
+            st.warning(f"{col} is not stationary. {report['reason']}")
+        st.json(report)
+
+
+def render_domaining_sparse_projection(df: pd.DataFrame) -> None:
+    st.markdown("---")
+    st.subheader("Sparse random projection")
+    st.caption("Use this when PCA is too slow on a very wide numeric table. Distances are roughly preserved.")
+    numeric = df.select_dtypes(include=np.number).columns.tolist()
+    cols = st.multiselect("Columns", numeric, default=numeric[: min(8, len(numeric))], key="srp_cols")
+    n_comp = st.slider("Projected dimensions", 2, 10, 2, key="srp_n")
+    if st.button("Run sparse random projection", key="srp_run") and len(cols) >= 2:
+        out = run_sparse_random_projection(df, cols, n_components=n_comp)
+        comp = pd.DataFrame(out["components"], columns=[f"RP{i+1}" for i in range(out["n_components"])])
+        fig = px.scatter(comp, x="RP1", y="RP2", title="Sparse random projection")
+        st.plotly_chart(fig, use_container_width=True)
+        st.caption(f"Projection density: {out['density']:.3f}")
+
+
+def ml_preprocessor_controls():
+    """Items 9 and 10: scaler choice and when not to scale. Defaults keep the current scaled pipeline."""
+    scaler = st.radio(
+        "Numeric scaler",
+        ["Standardize", "Min-max"],
+        horizontal=True,
+        key="_ml_scaler_choice",
+        help="Scaling does not remove skew. Transform a skewed column before relying on a scaled linear model.",
+    )
+    skip = st.checkbox(
+        "Skip scaling for trees, forests, Naive Bayes, and gradient boosting",
+        value=False,
+        key="_ml_skip_tree_scale",
+        help="Keep scaling for KNN, SVM, and linear models fit with gradient methods.",
+    )
+    return scaler, skip
+
+
+TREE_LIKE_MODELS = {
+    "DecisionTreeRegressor",
+    "DecisionTreeClassifier",
+    "RandomForestRegressor",
+    "RandomForestClassifier",
+    "GradientBoostingRegressor",
+    "GradientBoostingClassifier",
+    "ExtraTreesRegressor",
+    "ExtraTreesClassifier",
+    "AdaBoostRegressor",
+    "AdaBoostClassifier",
+    "HistGradientBoostingRegressor",
+    "HistGradientBoostingClassifier",
+    "XGBRegressor",
+    "XGBClassifier",
+    "LGBMRegressor",
+    "LGBMClassifier",
+    "CatBoostRegressor",
+    "CatBoostClassifier",
+    "GaussianNB",
+    "BernoulliNB",
+}
+
