@@ -38,6 +38,7 @@ import io
 import base64
 from datetime import datetime
 import warnings
+import html
 warnings.filterwarnings('ignore')
 
 # Import professional variogram fitting module
@@ -5928,6 +5929,19 @@ def linear_model_importance(coef):
     return np.reshape(values, -1)
 
 
+def correlatable_columns(frame, columns):
+    """Return numeric and boolean columns, plus the names that cannot be correlated."""
+    usable = []
+    excluded = []
+    for col in columns:
+        series = frame[col]
+        if pd.api.types.is_bool_dtype(series) or pd.api.types.is_numeric_dtype(series):
+            usable.append(col)
+        else:
+            excluded.append(col)
+    return usable, excluded
+
+
 def align_importance_lengths(feature_names, importance_scores):
     """Keep feature names and importance scores the same length."""
     names = [str(name) for name in list(feature_names)]
@@ -6441,21 +6455,25 @@ def page_ml():
                             feature2 = st.selectbox("Select second feature (Y-axis):", remaining, key="f2_2d")
                         
                         # Use enhanced chart if available, otherwise basic
-                        if ENHANCED_CHARTS_AVAILABLE:
-                            fig_interaction = feature_interaction_chart(df, feature1, feature2, target)
-                            # Ensure title is set
-                            if fig_interaction.layout.title.text is None or fig_interaction.layout.title.text == "":
-                                fig_interaction.update_layout(title=f"Feature Interaction: {feature1} vs {feature2}")
-                        else:
-                            fig_interaction = px.scatter(
-                                df, 
-                                x=feature1, 
-                                y=feature2, 
-                                color=target,
-                                title=f"2D Feature Interaction: {feature1} vs {feature2}",
-                                labels={feature1: feature1, feature2: feature2, target: target},
-                                color_continuous_scale="Viridis"
-                            )
+                        try:
+                            if ENHANCED_CHARTS_AVAILABLE:
+                                fig_interaction = feature_interaction_chart(df, feature1, feature2, target)
+                                # Ensure title is set
+                                if fig_interaction.layout.title.text is None or fig_interaction.layout.title.text == "":
+                                    fig_interaction.update_layout(title=f"Feature Interaction: {feature1} vs {feature2}")
+                            else:
+                                fig_interaction = px.scatter(
+                                    df, 
+                                    x=feature1, 
+                                    y=feature2, 
+                                    color=target,
+                                    title=f"2D Feature Interaction: {feature1} vs {feature2}",
+                                    labels={feature1: feature1, feature2: feature2, target: target},
+                                    color_continuous_scale="Viridis"
+                                )
+                        except Exception as exc:
+                            fig_interaction = None
+                            st.info(f"The interaction plot was not drawn: {exc}")
                         
                     elif num_features == 3:
                         col1, col2, col3 = st.columns(3)
@@ -6469,18 +6487,22 @@ def page_ml():
                             feature3 = st.selectbox("Select third feature (Z-axis):", remaining2, key="f3_3d")
                         
                         # 3D scatter plot
-                        fig_interaction = px.scatter_3d(
-                            df,
-                            x=feature1,
-                            y=feature2,
-                            z=feature3,
-                            color=target,
-                            title=f"3D Feature Interaction: {feature1} vs {feature2} vs {feature3}",
-                            labels={feature1: feature1, feature2: feature2, feature3: feature3, target: target},
-                            color_continuous_scale="Viridis",
-                            opacity=0.7
-                        )
-                        fig_interaction.update_traces(marker=dict(size=5))
+                        try:
+                            fig_interaction = px.scatter_3d(
+                                df,
+                                x=feature1,
+                                y=feature2,
+                                z=feature3,
+                                color=target,
+                                title=f"3D Feature Interaction: {feature1} vs {feature2} vs {feature3}",
+                                labels={feature1: feature1, feature2: feature2, feature3: feature3, target: target},
+                                color_continuous_scale="Viridis",
+                                opacity=0.7
+                            )
+                            fig_interaction.update_traces(marker=dict(size=5))
+                        except Exception as exc:
+                            fig_interaction = None
+                            st.info(f"The interaction plot was not drawn: {exc}")
                         
                     else:  # 4 features
                         col1, col2, col3, col4 = st.columns(4)
@@ -6496,35 +6518,56 @@ def page_ml():
                             remaining3 = [f for f in features if f not in [feature1, feature2, feature3]]
                             feature4 = st.selectbox("Select fourth feature (Size):", remaining3, key="f4_4d")
                         
-                        # 4D scatter plot (3D + size)
-                        fig_interaction = px.scatter_3d(
-                            df,
+                        # 4D scatter plot (3D + size). Plotly cannot size markers from text.
+                        size_usable, _ = correlatable_columns(df, [feature4])
+                        scatter_kwargs = dict(
+                            data_frame=df,
                             x=feature1,
                             y=feature2,
                             z=feature3,
-                            size=feature4,
                             color=target,
-                            title=f"4D Feature Interaction: {feature1} vs {feature2} vs {feature3} (Size: {feature4})",
                             labels={feature1: feature1, feature2: feature2, feature3: feature3, feature4: feature4, target: target},
                             color_continuous_scale="Viridis",
-                            opacity=0.6
+                            opacity=0.6,
                         )
+                        if size_usable:
+                            scatter_kwargs["size"] = feature4
+                            scatter_kwargs["title"] = (
+                                f"4D Feature Interaction: {feature1} vs {feature2} vs {feature3} (Size: {feature4})"
+                            )
+                        else:
+                            st.info(
+                                f"Marker size needs a numeric feature. {feature4} is not numeric, "
+                                "so the plot is shown without size."
+                            )
+                            scatter_kwargs["title"] = (
+                                f"3D Feature Interaction: {feature1} vs {feature2} vs {feature3}"
+                            )
+                        try:
+                            fig_interaction = px.scatter_3d(**scatter_kwargs)
+                        except Exception as exc:
+                            fig_interaction = None
+                            st.info(f"The interaction plot was not drawn: {exc}")
                     
-                    st.plotly_chart(fig_interaction, use_container_width=True)
+                    if fig_interaction is not None:
+                        st.plotly_chart(fig_interaction, use_container_width=True)
                     
                     # Show correlations. Text columns such as hole IDs cannot be correlated.
                     if num_features == 2:
-                        numeric_pair = df[[feature1, feature2]].select_dtypes(include=[np.number])
-                        if numeric_pair.shape[1] < 2:
+                        usable_pair, excluded_pair = correlatable_columns(df, [feature1, feature2])
+                        if len(usable_pair) < 2:
+                            excluded_text = ", ".join(excluded_pair) if excluded_pair else f"{feature1} and {feature2}"
                             st.info(
                                 f"Correlation needs two numeric features. "
-                                f"{feature1} and {feature2} include a non-numeric column."
+                                f"These columns are not numeric: {excluded_text}."
                             )
                         else:
-                            correlation = numeric_pair.corr().iloc[0, 1]
+                            correlation = df[usable_pair].corr().iloc[0, 1]
                             correlation_color = "blue" if correlation > 0 else "red"
+                            safe_feature1 = html.escape(str(feature1))
+                            safe_feature2 = html.escape(str(feature2))
                             st.markdown(f"<div style='background-color: rgba(240, 240, 240, 0.8); padding: 10px; border-radius: 5px;'>"
-                                        f"<b>{feature1}</b> and <b>{feature2}</b> show "
+                                        f"<b>{safe_feature1}</b> and <b>{safe_feature2}</b> show "
                                         f"<span style='color: {correlation_color};'><b>{abs(correlation):.3f}</b> "
                                         f"{'positive' if correlation > 0 else 'negative'} correlation</span> - "
                                         f"{'may provide complementary information' if abs(correlation) < 0.7 else 'may be redundant'}"
@@ -6532,11 +6575,17 @@ def page_ml():
                     else:
                         # Multi-feature correlation matrix
                         selected_features = [feature1, feature2] + ([feature3] if num_features >= 3 else []) + ([feature4] if num_features == 4 else [])
-                        numeric_selected = df[selected_features].select_dtypes(include=[np.number])
-                        if numeric_selected.shape[1] < 2:
+                        usable_selected, excluded_selected = correlatable_columns(df, selected_features)
+                        if excluded_selected:
+                            st.info(
+                                "Correlation excluded these non-numeric features: "
+                                + ", ".join(excluded_selected)
+                                + "."
+                            )
+                        if len(usable_selected) < 2:
                             st.info("Correlation needs at least two numeric features.")
                         else:
-                            corr_matrix = numeric_selected.corr()
+                            corr_matrix = df[usable_selected].corr()
                             st.write("**Correlation Matrix:**")
                             st.dataframe(corr_matrix.style.background_gradient(cmap='coolwarm', vmin=-1, vmax=1).format("{:.3f}"))
                         
