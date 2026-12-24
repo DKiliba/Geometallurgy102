@@ -126,6 +126,28 @@ def main_effects_summary(
     return pd.DataFrame(rows)
 
 
+_GAGE_STUDY_MESSAGE = (
+    "Choose three different columns for part, operator, and measurement. "
+    "Those roles are not a valid gage study on this table."
+)
+_GAGE_GRID_MESSAGE = (
+    "The chosen part, operator, and measurement columns cannot be calculated as a crossed Gage R&R grid."
+)
+
+
+def _gage_series(df: pd.DataFrame, column: str, role: str) -> pd.Series:
+    """Return one column as a Series, or explain why the study cannot use it."""
+    if column not in df.columns:
+        raise ValueError(f"The {role} column is not in the table.")
+    selected = df.loc[:, column]
+    if isinstance(selected, pd.DataFrame):
+        raise ValueError(
+            "The table has more than one column with the same name, so this Gage R&R study cannot be calculated. "
+            "Rename the columns so part, operator, and measurement are unique."
+        )
+    return selected
+
+
 def gage_rr_crossed(
     df: pd.DataFrame,
     part_col: str,
@@ -133,49 +155,71 @@ def gage_rr_crossed(
     measurement_col: str,
 ) -> dict[str, Any]:
     """Crossed Gage R&R by ANOVA for part, operator, and repeat measurements."""
-    work = df[[part_col, operator_col, measurement_col]].copy()
-    work[measurement_col] = pd.to_numeric(work[measurement_col], errors="coerce")
-    work = work.dropna()
-    if work.empty:
-        raise ValueError("No complete part, operator, and measurement rows")
+    if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+        raise ValueError("Upload a crossed gage table first.")
+    if len({part_col, operator_col, measurement_col}) != 3:
+        raise ValueError(_GAGE_STUDY_MESSAGE)
 
-    counts = work.groupby([part_col, operator_col], observed=True)[measurement_col].size()
-    repeats = int(counts.min())
-    if repeats < 2:
-        raise ValueError("A crossed gage study needs at least two repeats for every part and operator")
-    if counts.nunique() != 1:
-        raise ValueError("This crossed calculation needs the same number of repeats in every part-operator cell")
+    try:
+        part = _gage_series(df, part_col, "part")
+        operator = _gage_series(df, operator_col, "operator")
+        measurement = pd.to_numeric(_gage_series(df, measurement_col, "measurement"), errors="coerce")
+        work = pd.DataFrame(
+            {
+                "part": part.to_numpy(),
+                "operator": operator.to_numpy(),
+                "measurement": measurement.to_numpy(),
+            }
+        )
+        work = work.dropna()
+        if work.empty:
+            raise ValueError("No complete part, operator, and measurement rows")
+        if not np.isfinite(work["measurement"].to_numpy(dtype=float)).all():
+            raise ValueError("The measurement column must contain finite numeric values.")
 
-    n_parts = int(work[part_col].nunique())
-    n_operators = int(work[operator_col].nunique())
-    if n_parts < 2 or n_operators < 2:
-        raise ValueError("Use at least two parts and two operators")
-    if len(counts) != n_parts * n_operators:
-        raise ValueError("Every part must be measured by every operator before the balanced Gage R&R calculation")
+        counts = work.groupby(["part", "operator"], observed=True)["measurement"].size()
+        repeats = int(counts.min())
+        if repeats < 2:
+            raise ValueError("A crossed gage study needs at least two repeats for every part and operator")
+        if counts.nunique() != 1:
+            raise ValueError("This crossed calculation needs the same number of repeats in every part-operator cell")
 
-    grand = float(work[measurement_col].mean())
-    part_mean = work.groupby(part_col, observed=True)[measurement_col].mean()
-    operator_mean = work.groupby(operator_col, observed=True)[measurement_col].mean()
-    cell_mean = work.groupby([part_col, operator_col], observed=True)[measurement_col].mean()
+        n_parts = int(work["part"].nunique())
+        n_operators = int(work["operator"].nunique())
+        if n_parts < 2 or n_operators < 2:
+            raise ValueError("Use at least two parts and two operators")
+        if len(counts) != n_parts * n_operators:
+            raise ValueError("Every part must be measured by every operator before the balanced Gage R&R calculation")
 
-    ss_part = float(n_operators * repeats * ((part_mean - grand) ** 2).sum())
-    ss_operator = float(n_parts * repeats * ((operator_mean - grand) ** 2).sum())
-    ss_cells = 0.0
-    for (part, operator), mean in cell_mean.items():
-        ss_cells += (float(mean) - float(part_mean.loc[part]) - float(operator_mean.loc[operator]) + grand) ** 2
-    ss_interaction = float(repeats * ss_cells)
-    ss_error = 0.0
-    for _, group in work.groupby([part_col, operator_col], observed=True):
-        ss_error += float(((group[measurement_col] - group[measurement_col].mean()) ** 2).sum())
+        grand = float(work["measurement"].mean())
+        part_mean = work.groupby("part", observed=True)["measurement"].mean()
+        operator_mean = work.groupby("operator", observed=True)["measurement"].mean()
+        cell_mean = work.groupby(["part", "operator"], observed=True)["measurement"].mean()
 
-    df_part = n_parts - 1
-    df_operator = n_operators - 1
-    df_interaction = df_part * df_operator
-    df_error = n_parts * n_operators * (repeats - 1)
-    ms_part = ss_part / df_part
-    ms_operator = ss_operator / df_operator
-    ms_interaction = ss_interaction / df_interaction
-    ms_error = ss_error / df_error
+        ss_part = float(n_operators * repeats * ((part_mean - grand) ** 2).sum())
+        ss_operator = float(n_parts * repeats * ((operator_mean - grand) ** 2).sum())
+        ss_cells = 0.0
+        for (part_id, operator_id), mean in cell_mean.items():
+            ss_cells += (
+                float(mean) - float(part_mean.loc[part_id]) - float(operator_mean.loc[operator_id]) + grand
+            ) ** 2
+        ss_interaction = float(repeats * ss_cells)
+        ss_error = 0.0
+        for _, group in work.groupby(["part", "operator"], observed=True):
+            ss_error += float(((group["measurement"] - group["measurement"].mean()) ** 2).sum())
+
+        df_part = n_parts - 1
+        df_operator = n_operators - 1
+        df_interaction = df_part * df_operator
+        df_error = n_parts * n_operators * (repeats - 1)
+        ms_part = ss_part / df_part
+        ms_operator = ss_operator / df_operator
+        ms_interaction = ss_interaction / df_interaction
+        ms_error = ss_error / df_error
+    except ValueError:
+        raise
+    except (TypeError, KeyError, ZeroDivisionError, FloatingPointError):
+        raise ValueError(_GAGE_GRID_MESSAGE) from None
 
     var_repeat = max(ms_error, 0.0)
     var_interaction = max((ms_interaction - ms_error) / repeats, 0.0)

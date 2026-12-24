@@ -91,14 +91,24 @@ def page_gage_rr() -> None:
         st.warning("Upload a crossed gage table first.")
         return
     columns = list(df.columns)
-    part = st.selectbox("Part", columns, key="gage_part")
-    operator = st.selectbox("Operator", columns, key="gage_operator")
-    measurement = st.selectbox("Measurement", columns, key="gage_meas")
+    if df.columns.duplicated().any():
+        st.warning("This table has duplicate column names. Rename them before a Gage R&R calculation.")
+    if len(columns) < 3:
+        st.warning("A crossed gage study needs separate part, operator, and measurement columns.")
+    part = st.selectbox("Part", columns, index=0, key="gage_part")
+    operator = st.selectbox("Operator", columns, index=min(1, len(columns) - 1), key="gage_operator")
+    measurement = st.selectbox("Measurement", columns, index=min(2, len(columns) - 1), key="gage_meas")
     if st.button("Calculate Gage R&R", type="primary", key="gage_run"):
         try:
             result = gage_rr_crossed(df, part, operator, measurement)
-        except Exception as exc:
+        except ValueError as exc:
             st.error(str(exc))
+            return
+        except Exception:
+            st.error(
+                "The chosen columns are not a valid part, operator, and measurement study, "
+                "or the grid cannot be calculated."
+            )
             return
         st.write(
             f"{result['n_parts']} parts, {result['n_operators']} operators, {result['n_repeats']} repeats."
