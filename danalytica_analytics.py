@@ -5987,21 +5987,13 @@ def page_ml():
 
     st.markdown("Train multiple models and compare performance.")
 
-    # Feature/Target selection
+    # Target first. Ranking and the suggested feature set follow the holdout.
     cols = df.columns.tolist()
-    target = st.selectbox("Target variable", cols, key="_ml_target")
-    try:
-        from ui.method_panels import render_ml_feature_ranking
-        render_ml_feature_ranking(df, target)
-    except Exception as method_exc:
-        st.warning(f"Feature ranking could not be shown: {method_exc}")
-    features = st.multiselect("Feature columns", [c for c in cols if c != target], default=[c for c in cols if c != target][:min(5, len(cols)-1)], key="_ml_features")
+    suggested_target = st.session_state.get("suggested_ml_target")
+    target_index = cols.index(suggested_target) if suggested_target in cols else 0
+    target = st.selectbox("Target variable", cols, index=target_index, key="_ml_target")
     test_size = st.slider("Test size (fraction)", min_value=0.1, max_value=0.5, value=0.2, step=0.05)
     random_state = st.number_input("Random state", min_value=0, max_value=10000, value=42, step=1)
-
-    if not features:
-        st.info("Select at least one feature.")
-        return
 
     from ui.study_metrics import coordinate_block_mask, guess_coordinates, guess_hole_column, hole_test_mask
 
@@ -6018,7 +6010,7 @@ def page_ml():
     task = "classification" if task_choice == "Classification" else "regression"
 
     hole_column = guess_hole_column([c for c in df.columns if c != target])
-    east_guess, north_guess = guess_coordinates([c for c in df.columns if c not in features and c != target] or df.columns)
+    east_guess, north_guess = guess_coordinates([c for c in df.columns if c != target] or df.columns)
     split_options = ["Random split", "Group holdout", "Group k-fold"]
     if hole_column:
         split_options.append("Hole holdout")
@@ -6051,7 +6043,6 @@ def page_ml():
         group_column = st.selectbox("Group column", [c for c in df.columns if c != target], key="_ml_group_kfold_col")
         st.caption("Group k-fold keeps every row of a group in one fold. The comparison below uses the last fold as the holdout; the panel under the table reports every fold.")
 
-    X = df[features].copy()
     y = y_raw.copy()
     le = None
     if task == "classification":
@@ -6059,44 +6050,122 @@ def page_ml():
         y = pd.Series(le.fit_transform(y.astype(str)), index=y_raw.index)
 
     group_indices = None
+    mask = None
     if strategy == "Hole holdout":
-        mask = hole_test_mask(df.loc[X.index, hole_column], test_size, int(random_state))
+        mask = hole_test_mask(df[hole_column], test_size, int(random_state))
     elif strategy == "Coordinate block holdout":
-        mask = coordinate_block_mask(df.loc[X.index, split_east], df.loc[X.index, split_north], test_size, int(random_state))
+        mask = coordinate_block_mask(df[split_east], df[split_north], test_size, int(random_state))
     elif strategy == "Group holdout" and group_column:
         from modules.gap_ml_tools import group_holdout_split
-        train_idx, test_idx = group_holdout_split(df.loc[X.index], group_column, test_fraction=test_size)
+        train_idx, test_idx = group_holdout_split(df, group_column, test_fraction=test_size)
         group_indices = (train_idx, test_idx)
-        mask = None
     elif strategy == "Group k-fold" and group_column:
         from modules.danalytica_methods import group_kfold_holdout_indices
-        train_idx, test_idx = group_kfold_holdout_indices(df.loc[X.index], group_column)
+        train_idx, test_idx = group_kfold_holdout_indices(df, group_column)
         group_indices = (train_idx, test_idx)
-        mask = None
-    else:
-        mask = None
 
     if group_indices is not None:
         train_idx, test_idx = group_indices
-        X_train, X_test = X.loc[train_idx], X.loc[test_idx]
-        y_train, y_test = y.loc[train_idx], y.loc[test_idx]
-        holdout_index = X_test.index
     elif mask is None:
         try:
-            X_train, X_test, y_train, y_test = train_test_split(
-                X, y, test_size=test_size, random_state=int(random_state), stratify=y if task == "classification" else None
+            train_idx, test_idx = train_test_split(
+                df.index, test_size=test_size, random_state=int(random_state), stratify=y if task == "classification" else None
             )
         except ValueError:
-            X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=test_size, random_state=int(random_state))
-        holdout_index = X_test.index
+            train_idx, test_idx = train_test_split(df.index, test_size=test_size, random_state=int(random_state))
     else:
-        X_train, X_test = X.iloc[~mask], X.iloc[mask]
-        y_train, y_test = y.iloc[~mask], y.iloc[mask]
-        holdout_index = X_test.index
-        if len(X_train) < 2 or len(X_test) < 1:
-            X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=test_size, random_state=int(random_state))
-            holdout_index = X_test.index
+        mask = np.asarray(mask, dtype=bool)
+        train_idx, test_idx = df.index[~mask], df.index[mask]
+        if len(train_idx) < 2 or len(test_idx) < 1:
+            train_idx, test_idx = train_test_split(df.index, test_size=test_size, random_state=int(random_state))
             strategy = "Random split"
+    train_idx = pd.Index(train_idx)
+    test_idx = pd.Index(test_idx)
+    holdout_index = test_idx
+    n_train, n_test = int(len(train_idx)), int(len(test_idx))
+    st.caption(f"Training rows: {n_train}. Holdout rows: {n_test}. Ranking uses the training rows only.")
+    from modules.ml_candidate_ranking import holdout_is_tiny
+    tiny_holdout = holdout_is_tiny(n_train, n_test)
+    if tiny_holdout:
+        st.warning("The holdout is too small for a confident best model. Treat the ranking and the scores as provisional.")
+
+    try:
+        from modules.data_quality_gaps import leaky_variable_flags
+        from modules.ml_candidate_ranking import candidate_columns, rank_candidates, suggest_features
+
+        holdout_coords = [split_east, split_north] if strategy == "Coordinate block holdout" else []
+        holdout_ids = [hole_column] if strategy == "Hole holdout" and hole_column else []
+        leak_flags = leaky_variable_flags(df.loc[train_idx], target=target)
+        eligible, excluded = candidate_columns(
+            df,
+            target,
+            holdout_coordinates=holdout_coords,
+            holdout_identifiers=holdout_ids,
+            leak_flags=leak_flags,
+        )
+        st.markdown("**Candidate ranking**")
+        st.caption(
+            "Numeric columns are scored on the training rows by absolute Spearman correlation and mutual information. "
+            "A category is scored separately and labeled as a category. A high score is co-movement in this table, not a cause."
+        )
+        if excluded:
+            st.markdown("Set aside from the automatic suggestion. These columns stay available in the feature list.")
+            st.dataframe(pd.DataFrame(excluded), use_container_width=True, hide_index=True)
+        ranking = rank_candidates(df.loc[train_idx], target, eligible, task=task)
+        if ranking.empty:
+            st.info("No candidate columns were left to rank. Add features by hand.")
+            suggested = []
+        else:
+            show = ranking.rename(columns={
+                "feature": "Feature",
+                "kind": "Kind",
+                "spearman": "Spearman",
+                "abs_spearman": "Absolute Spearman",
+                "mutual_information": "Mutual information",
+                "category_score": "Category score",
+                "usable_rows": "Usable rows",
+                "missing_share": "Missing share",
+                "rank_score": "Rank score",
+            })
+            st.dataframe(show, use_container_width=True, hide_index=True)
+            suggested = suggest_features(ranking, df.loc[train_idx], n_train)
+            if suggested:
+                st.caption("Suggested features: " + ", ".join(suggested) + ". You can add or remove columns below.")
+            else:
+                st.info("No feature set was suggested. Choose columns by hand.")
+    except Exception as rank_exc:
+        st.warning(f"Candidate ranking could not be shown: {rank_exc}")
+        suggested = [c for c in cols if c != target][: min(5, len(cols) - 1)]
+
+    feature_options = [c for c in cols if c != target]
+    suggest_token = (
+        str(target),
+        str(task),
+        str(strategy),
+        float(test_size),
+        int(random_state),
+        str(hole_column),
+        str(split_east),
+        str(split_north),
+        str(group_column),
+        tuple(map(str, train_idx)),
+        tuple(map(str, df.columns)),
+        int(len(df)),
+    )
+    if st.session_state.get("_ml_feature_suggest_token") != suggest_token:
+        st.session_state["_ml_features"] = [c for c in suggested if c in feature_options]
+        st.session_state["_ml_feature_suggest_token"] = suggest_token
+    elif "_ml_features" in st.session_state:
+        st.session_state["_ml_features"] = [c for c in st.session_state["_ml_features"] if c in feature_options]
+
+    features = st.multiselect("Feature columns", feature_options, key="_ml_features")
+    if not features:
+        st.info("Select at least one feature.")
+        return
+
+    X = df[features].copy()
+    X_train, X_test = X.loc[train_idx], X.loc[test_idx]
+    y_train, y_test = y.loc[train_idx], y.loc[test_idx]
     ml_split_context = {
         "strategy": strategy,
         "east": split_east,
@@ -6242,38 +6311,76 @@ def page_ml():
                 "Histogram gradient boosting is the boosted-tree model in this set."
             )
 
-    results = []
-    progress = st.progress(0)
-    total = len(model_specs)
+    cache_key = (
+        int(pd.util.hash_pandas_object(df, index=True).sum()),
+        str(target),
+        tuple(features),
+        str(task),
+        str(strategy),
+        float(test_size),
+        int(random_state),
+        str(hole_column),
+        str(split_east),
+        str(split_north),
+        str(group_column),
+        str(scaler_choice),
+        bool(skip_tree_scale),
+        bool(add_missing_indicators),
+        bool(use_extended_models),
+        tuple(model_specs.keys()),
+    )
+    cached = st.session_state.get("ml_comparison_cache")
+    cache_hit = isinstance(cached, dict) and cached.get("key") == cache_key and cached.get("models")
 
-    trained_models = {}
+    if cache_hit:
+        trained_models = cached["models"]
+        results = cached["results"]
+        train_warnings = cached.get("warnings") or []
+        for warning in train_warnings:
+            st.warning(warning)
+    else:
+        results = []
+        progress = st.progress(0)
+        total = len(model_specs)
+        trained_models = {}
+        train_warnings = []
 
-    for i, (name, est) in enumerate(model_specs.items(), start=1):
-        use_pre = preprocessor_unscaled if skip_tree_scale and name in TREE_LIKE_MODELS else preprocessor
-        pipe = Pipeline(steps=[("preprocess", use_pre), ("model", est)])
-        try:
-            pipe.fit(X_train, y_train)
-            y_pred = pipe.predict(X_test)
-            if task == 'regression':
-                metrics_dict = {
-                    "Model": name,
-                    "R2": r2_score(y_test, y_pred),
-                    "MAE": mean_absolute_error(y_test, y_pred)
-                }
-                score_for_rank = metrics_dict["R2"]
-            else:
-                acc = accuracy_score(y_test, y_pred)
-                # F1 macro
-                f1 = f1_score(y_test, y_pred, average='macro', zero_division=0)
-                from modules.danalytica_methods import classification_balanced_accuracy
-                balanced = classification_balanced_accuracy(y_test, y_pred)
-                metrics_dict = {"Model": name, "Accuracy": acc, "Balanced accuracy": balanced, "F1": f1}
-                score_for_rank = acc
-            results.append(metrics_dict)
-            trained_models[name] = pipe
-        except Exception as e:
-            st.warning(f"{name} failed to train: {e}")
-        progress.progress(i/total)
+        for i, (name, est) in enumerate(model_specs.items(), start=1):
+            use_pre = preprocessor_unscaled if skip_tree_scale and name in TREE_LIKE_MODELS else preprocessor
+            pipe = Pipeline(steps=[("preprocess", use_pre), ("model", est)])
+            try:
+                pipe.fit(X_train, y_train)
+                y_pred = pipe.predict(X_test)
+                if task == 'regression':
+                    metrics_dict = {
+                        "Model": name,
+                        "R2": r2_score(y_test, y_pred),
+                        "MAE": mean_absolute_error(y_test, y_pred)
+                    }
+                else:
+                    acc = accuracy_score(y_test, y_pred)
+                    # F1 macro
+                    f1 = f1_score(y_test, y_pred, average='macro', zero_division=0)
+                    from modules.danalytica_methods import classification_balanced_accuracy
+                    balanced = classification_balanced_accuracy(y_test, y_pred)
+                    metrics_dict = {"Model": name, "Accuracy": acc, "Balanced accuracy": balanced, "F1": f1}
+                results.append(metrics_dict)
+                trained_models[name] = pipe
+            except Exception as e:
+                train_warnings.append(f"{name} failed to train: {e}")
+                st.warning(train_warnings[-1])
+            progress.progress(i/total)
+
+        if results:
+            st.session_state.ml_comparison_cache = {
+                "key": cache_key,
+                "models": trained_models,
+                "results": results,
+                "warnings": train_warnings,
+            }
+            st.session_state["_ml_active_model"] = pd.DataFrame(results).sort_values(
+                by=("R2" if task == "regression" else "Accuracy"), ascending=False
+            ).iloc[0]["Model"]
 
     if not results:
         st.error("No models trained successfully.")
@@ -6281,25 +6388,62 @@ def page_ml():
 
     res_df = pd.DataFrame(results).sort_values(by=("R2" if task=='regression' else "Accuracy"), ascending=False)
     st.subheader("Model Comparison")
+    st.caption(f"Training rows: {len(X_train)}. Holdout rows: {len(X_test)}.")
     st.dataframe(res_df, use_container_width=True)
 
-    best_name = res_df.iloc[0]["Model"]
-    st.success(f"Best model: {best_name}")
+    leading_name = res_df.iloc[0]["Model"]
+    leading_row = res_df.iloc[0]
+    if tiny_holdout:
+        if task == "regression":
+            st.warning(
+                f"Leading holdout score: {leading_name} "
+                f"(R² {float(leading_row['R2']):.4f}, MAE {float(leading_row['MAE']):.4f}). "
+                "The holdout is too small to call this the best model."
+            )
+        else:
+            st.warning(
+                f"Leading holdout score: {leading_name} "
+                f"(accuracy {float(leading_row['Accuracy']):.4f}). "
+                "The holdout is too small to call this the best model."
+            )
+    elif task == "regression":
+        st.success(
+            f"Best model: {leading_name} "
+            f"(R² {float(leading_row['R2']):.4f}, MAE {float(leading_row['MAE']):.4f})"
+        )
+    else:
+        st.success(f"Best model: {leading_name}")
 
+    model_options = res_df["Model"].tolist()
+    if st.session_state.get("_ml_active_model") not in model_options:
+        st.session_state["_ml_active_model"] = model_options[0]
+    best_name = st.selectbox(
+        "Active algorithm",
+        model_options,
+        key="_ml_active_model",
+        help="Uses the model already fitted in this comparison. Changing it does not retrain the other algorithms.",
+    )
+    active_row = res_df.loc[res_df["Model"] == best_name].iloc[0]
+    score_for_rank = float(active_row["R2"] if task == "regression" else active_row["Accuracy"])
+
+    st.session_state.ml_comparison_models = trained_models
     st.session_state.best_model = trained_models[best_name]
+    st.session_state.ml_active_model_name = best_name
     st.session_state.best_model_type = task
     st.session_state.ml_feature_names = features
     st.session_state.ml_target_name = target
     st.session_state.label_encoder = le
     st.session_state.ml_validation_strategy = ml_split_context["strategy"]
     st.caption(f"The table is the {ml_split_context['strategy']} score, not a fit on every row.")
+    st.caption(f"Active algorithm: {best_name}. Predictions and the report use this fitted model.")
     if task != "regression":
         st.caption("Balanced accuracy is the average recall across classes, so a model that ignores a rare class cannot look strong on accuracy alone.")
     if task != "regression":
         st.session_state.ml_holdout = {
             "strategy": ml_split_context["strategy"],
             "task": task,
-            "accuracy": float(res_df.iloc[0]["Accuracy"]),
+            "accuracy": float(active_row["Accuracy"]),
+            "model": best_name,
         }
 
     # Visualizations
@@ -6309,8 +6453,9 @@ def page_ml():
         holdout_payload = {
             "strategy": ml_split_context["strategy"],
             "task": task,
-            "r2": float(res_df.iloc[0]["R2"]),
-            "mae": float(res_df.iloc[0]["MAE"]),
+            "r2": float(active_row["R2"]),
+            "mae": float(active_row["MAE"]),
+            "model": best_name,
             "y_true": np.asarray(y_test, dtype=float).tolist(),
             "y_pred": np.asarray(y_pred, dtype=float).tolist(),
         }
@@ -10671,7 +10816,7 @@ def generate_comprehensive_report():
                 **Dataset:** {len(st.session_state.df)} records with {len(st.session_state.df.columns)} features
                 **Target Variable:** {st.session_state.ml_target_name}
                 **Model Type:** {st.session_state.best_model_type}
-                **Best Model:** {type(st.session_state.best_model).__name__}
+                **Best Model:** {st.session_state.get("ml_active_model_name") or type(st.session_state.best_model).__name__}
                 
                 ## Key Findings
                 - **Data Quality:** {len(st.session_state.df)} records analyzed
@@ -10692,7 +10837,7 @@ def generate_comprehensive_report():
                     
                     ## Model Information
                     - **Model Type:** {st.session_state.best_model_type}
-                    - **Algorithm:** {type(st.session_state.best_model).__name__}
+                    - **Algorithm:** {st.session_state.get("ml_active_model_name") or type(st.session_state.best_model).__name__}
                     - **Features Used:** {', '.join(st.session_state.ml_feature_names)}
                     - **Target Variable:** {st.session_state.ml_target_name}
                     
