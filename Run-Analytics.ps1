@@ -28,5 +28,5 @@ if (-not (Test-Path -LiteralPath $App)) {
 
 Write-Host "Using $Python"
 Write-Host "Open http://localhost:8502"
-& $Python -m streamlit run $App --server.port 8502
+& $Python -m streamlit run $App --server.port 8502 --server.address localhost
 exit $LASTEXITCODE
