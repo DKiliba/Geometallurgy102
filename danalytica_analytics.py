@@ -38,6 +38,7 @@ import io
 import base64
 from datetime import datetime
 import warnings
+import html
 warnings.filterwarnings('ignore')
 
 # Import professional variogram fitting module
@@ -93,10 +94,29 @@ try:
 except ImportError:
     COMPREHENSIVE_PAGES_AVAILABLE = False
 
-from ui.theme import inject_streamlit_theme, render_app_header, render_page_intro, apply_plotly_theme, install_plotly_defaults
+from ui.theme import (
+    inject_streamlit_theme,
+    render_app_header,
+    render_page_intro,
+    apply_plotly_theme,
+    install_plotly_defaults,
+    ensure_chart_height,
+)
 from ui.chart_export import render_plot_downloads
 
 inject_streamlit_theme()
+
+# Other modules call streamlit.plotly_chart directly. Patch the shared
+# function so a figure with no height is not drawn in the collapsed box.
+_streamlit_plotly_chart = st.plotly_chart
+
+
+def _plotly_chart_readable(figure_or_data, *args, **kwargs):
+    ensure_chart_height(figure_or_data)
+    return _streamlit_plotly_chart(figure_or_data, *args, **kwargs)
+
+
+st.plotly_chart = _plotly_chart_readable
 
 
 # Import our enhanced styling and features
@@ -290,10 +310,10 @@ def page_data_upload_cleaning():
             st.session_state.uploaded_file_token = token
             st.session_state.prep_recipe_steps = []
             st.session_state.recipe_join_tables = {}
-            st.success(f"Loaded {uploaded_file.name}.")
-            data_exists = True
-            if COMPREHENSIVE_PAGES_AVAILABLE:
-                render_data_profile_panel(df, expanded=True)
+            # Sidebar is drawn before this page stores the table, so rerun
+            # once the new file is in session. Otherwise the sidebar still
+            # says no dataset is loaded.
+            st.rerun()
         else:
             data_exists = st.session_state.df is not None
     
@@ -5914,6 +5934,50 @@ def page_statistics():
         st.info("💡 **Tip**: Use the sidebar to set your time aggregation level. All visualizations, statistics, and ML respect it. 🚀")
 
 
+def linear_model_importance(coef):
+    """Return one non-negative importance value per model feature.
+
+    Regression and binary models already have one coefficient per feature.
+    Multiclass linear models store one coefficient row per class, so those
+    rows are averaged. Flattening them makes the score vector longer than
+    the feature-name list and crashes the importance table.
+    """
+    values = np.abs(np.asarray(coef, dtype=float))
+    if values.ndim > 1:
+        values = values.mean(axis=0)
+    return np.reshape(values, -1)
+
+
+def correlatable_columns(frame, columns):
+    """Return numeric and boolean columns, plus the names that cannot be correlated."""
+    usable = []
+    excluded = []
+    for col in columns:
+        series = frame[col]
+        if pd.api.types.is_bool_dtype(series) or pd.api.types.is_numeric_dtype(series):
+            usable.append(col)
+        else:
+            excluded.append(col)
+    return usable, excluded
+
+
+def align_importance_lengths(feature_names, importance_scores):
+    """Keep feature names and importance scores the same length."""
+    names = [str(name) for name in list(feature_names)]
+    scores = np.reshape(np.asarray(importance_scores, dtype=float), -1)
+    n = min(len(names), len(scores))
+    names = names[:n]
+    scores = scores[:n]
+    if n == 0:
+        return names, scores
+    total = float(scores.sum())
+    if total > 0:
+        scores = scores / total
+    else:
+        scores = np.ones(n, dtype=float) / n
+    return names, scores
+
+
 def page_ml():
     render_page_intro("Machine learning", "Compare models on a holdout that matches how the data were collected.")
     df = get_active_df()
@@ -6297,7 +6361,7 @@ def page_ml():
                     
             elif hasattr(model, 'coef_'):
                 # Linear models: use absolute coefficients
-                importance_scores = np.abs(model.coef_.flatten())
+                importance_scores = linear_model_importance(model.coef_)
                 # Get expanded feature names from preprocessor
                 feature_names = []
                 if hasattr(st.session_state.best_model, 'named_steps') and 'preprocess' in st.session_state.best_model.named_steps:
@@ -6349,8 +6413,9 @@ def page_ml():
                 # Debug info removed to avoid Windows encoding errors
                 
                 # Step 4: Ensure feature names match importance scores length
-                if len(feature_names) != len(importance_normalized):
-                    feature_names = feature_names[:len(importance_normalized)]
+                feature_names, importance_normalized = align_importance_lengths(
+                    feature_names, importance_normalized
+                )
                 
                 # Step 5: Create DataFrame with normalized importances
                 importance_df = pd.DataFrame({
@@ -6379,6 +6444,7 @@ def page_ml():
                 
                 # Display chart with proper validation
                 if fig_importance is not None:
+                    fig_importance.update_layout(height=max(420, 32 * len(importance_df)))
                     st.plotly_chart(fig_importance, use_container_width=True, key="regression_feature_importance")
                 else:
                     st.error("Unable to generate feature importance visualization")
@@ -6409,21 +6475,25 @@ def page_ml():
                             feature2 = st.selectbox("Select second feature (Y-axis):", remaining, key="f2_2d")
                         
                         # Use enhanced chart if available, otherwise basic
-                        if ENHANCED_CHARTS_AVAILABLE:
-                            fig_interaction = feature_interaction_chart(df, feature1, feature2, target)
-                            # Ensure title is set
-                            if fig_interaction.layout.title.text is None or fig_interaction.layout.title.text == "":
-                                fig_interaction.update_layout(title=f"Feature Interaction: {feature1} vs {feature2}")
-                        else:
-                            fig_interaction = px.scatter(
-                                df, 
-                                x=feature1, 
-                                y=feature2, 
-                                color=target,
-                                title=f"2D Feature Interaction: {feature1} vs {feature2}",
-                                labels={feature1: feature1, feature2: feature2, target: target},
-                                color_continuous_scale="Viridis"
-                            )
+                        try:
+                            if ENHANCED_CHARTS_AVAILABLE:
+                                fig_interaction = feature_interaction_chart(df, feature1, feature2, target)
+                                # Ensure title is set
+                                if fig_interaction.layout.title.text is None or fig_interaction.layout.title.text == "":
+                                    fig_interaction.update_layout(title=f"Feature Interaction: {feature1} vs {feature2}")
+                            else:
+                                fig_interaction = px.scatter(
+                                    df, 
+                                    x=feature1, 
+                                    y=feature2, 
+                                    color=target,
+                                    title=f"2D Feature Interaction: {feature1} vs {feature2}",
+                                    labels={feature1: feature1, feature2: feature2, target: target},
+                                    color_continuous_scale="Viridis"
+                                )
+                        except Exception as exc:
+                            fig_interaction = None
+                            st.info(f"The interaction plot was not drawn: {exc}")
                         
                     elif num_features == 3:
                         col1, col2, col3 = st.columns(3)
@@ -6437,18 +6507,22 @@ def page_ml():
                             feature3 = st.selectbox("Select third feature (Z-axis):", remaining2, key="f3_3d")
                         
                         # 3D scatter plot
-                        fig_interaction = px.scatter_3d(
-                            df,
-                            x=feature1,
-                            y=feature2,
-                            z=feature3,
-                            color=target,
-                            title=f"3D Feature Interaction: {feature1} vs {feature2} vs {feature3}",
-                            labels={feature1: feature1, feature2: feature2, feature3: feature3, target: target},
-                            color_continuous_scale="Viridis",
-                            opacity=0.7
-                        )
-                        fig_interaction.update_traces(marker=dict(size=5))
+                        try:
+                            fig_interaction = px.scatter_3d(
+                                df,
+                                x=feature1,
+                                y=feature2,
+                                z=feature3,
+                                color=target,
+                                title=f"3D Feature Interaction: {feature1} vs {feature2} vs {feature3}",
+                                labels={feature1: feature1, feature2: feature2, feature3: feature3, target: target},
+                                color_continuous_scale="Viridis",
+                                opacity=0.7
+                            )
+                            fig_interaction.update_traces(marker=dict(size=5))
+                        except Exception as exc:
+                            fig_interaction = None
+                            st.info(f"The interaction plot was not drawn: {exc}")
                         
                     else:  # 4 features
                         col1, col2, col3, col4 = st.columns(4)
@@ -6464,39 +6538,77 @@ def page_ml():
                             remaining3 = [f for f in features if f not in [feature1, feature2, feature3]]
                             feature4 = st.selectbox("Select fourth feature (Size):", remaining3, key="f4_4d")
                         
-                        # 4D scatter plot (3D + size)
-                        fig_interaction = px.scatter_3d(
-                            df,
+                        # 4D scatter plot (3D + size). Plotly cannot size markers from text.
+                        size_usable, _ = correlatable_columns(df, [feature4])
+                        scatter_kwargs = dict(
+                            data_frame=df,
                             x=feature1,
                             y=feature2,
                             z=feature3,
-                            size=feature4,
                             color=target,
-                            title=f"4D Feature Interaction: {feature1} vs {feature2} vs {feature3} (Size: {feature4})",
                             labels={feature1: feature1, feature2: feature2, feature3: feature3, feature4: feature4, target: target},
                             color_continuous_scale="Viridis",
-                            opacity=0.6
+                            opacity=0.6,
                         )
+                        if size_usable:
+                            scatter_kwargs["size"] = feature4
+                            scatter_kwargs["title"] = (
+                                f"4D Feature Interaction: {feature1} vs {feature2} vs {feature3} (Size: {feature4})"
+                            )
+                        else:
+                            st.info(
+                                f"Marker size needs a numeric feature. {feature4} is not numeric, "
+                                "so the plot is shown without size."
+                            )
+                            scatter_kwargs["title"] = (
+                                f"3D Feature Interaction: {feature1} vs {feature2} vs {feature3}"
+                            )
+                        try:
+                            fig_interaction = px.scatter_3d(**scatter_kwargs)
+                        except Exception as exc:
+                            fig_interaction = None
+                            st.info(f"The interaction plot was not drawn: {exc}")
                     
-                    st.plotly_chart(fig_interaction, use_container_width=True)
+                    if fig_interaction is not None:
+                        fig_interaction.update_layout(height=520 if num_features == 2 else 640)
+                        st.plotly_chart(fig_interaction, use_container_width=True)
                     
-                    # Show correlations
+                    # Show correlations. Text columns such as hole IDs cannot be correlated.
                     if num_features == 2:
-                        correlation = df[[feature1, feature2]].corr().iloc[0, 1]
-                        correlation_color = "blue" if correlation > 0 else "red"
-                        st.markdown(f"<div style='background-color: rgba(240, 240, 240, 0.8); padding: 10px; border-radius: 5px;'>"
-                                    f"<b>{feature1}</b> and <b>{feature2}</b> show "
-                                    f"<span style='color: {correlation_color};'><b>{abs(correlation):.3f}</b> "
-                                    f"{'positive' if correlation > 0 else 'negative'} correlation</span> - "
-                                    f"{'may provide complementary information' if abs(correlation) < 0.7 else 'may be redundant'}"
-                                    f"</div>", unsafe_allow_html=True)
+                        usable_pair, excluded_pair = correlatable_columns(df, [feature1, feature2])
+                        if len(usable_pair) < 2:
+                            excluded_text = ", ".join(excluded_pair) if excluded_pair else f"{feature1} and {feature2}"
+                            st.info(
+                                f"Correlation needs two numeric features. "
+                                f"These columns are not numeric: {excluded_text}."
+                            )
+                        else:
+                            correlation = df[usable_pair].corr().iloc[0, 1]
+                            correlation_color = "blue" if correlation > 0 else "red"
+                            safe_feature1 = html.escape(str(feature1))
+                            safe_feature2 = html.escape(str(feature2))
+                            st.markdown(f"<div style='background-color: rgba(240, 240, 240, 0.8); padding: 10px; border-radius: 5px;'>"
+                                        f"<b>{safe_feature1}</b> and <b>{safe_feature2}</b> show "
+                                        f"<span style='color: {correlation_color};'><b>{abs(correlation):.3f}</b> "
+                                        f"{'positive' if correlation > 0 else 'negative'} correlation</span> - "
+                                        f"{'may provide complementary information' if abs(correlation) < 0.7 else 'may be redundant'}"
+                                        f"</div>", unsafe_allow_html=True)
                     else:
                         # Multi-feature correlation matrix
                         selected_features = [feature1, feature2] + ([feature3] if num_features >= 3 else []) + ([feature4] if num_features == 4 else [])
-                        corr_matrix = df[selected_features].corr()
-                        
-                        st.write("**Correlation Matrix:**")
-                        st.dataframe(corr_matrix.style.background_gradient(cmap='coolwarm', vmin=-1, vmax=1).format("{:.3f}"))
+                        usable_selected, excluded_selected = correlatable_columns(df, selected_features)
+                        if excluded_selected:
+                            st.info(
+                                "Correlation excluded these non-numeric features: "
+                                + ", ".join(excluded_selected)
+                                + "."
+                            )
+                        if len(usable_selected) < 2:
+                            st.info("Correlation needs at least two numeric features.")
+                        else:
+                            corr_matrix = df[usable_selected].corr()
+                            st.write("**Correlation Matrix:**")
+                            st.dataframe(corr_matrix.style.background_gradient(cmap='coolwarm', vmin=-1, vmax=1).format("{:.3f}"))
                         
                 else:
                     st.info("Need at least two features for interaction analysis")
@@ -6597,7 +6709,7 @@ def page_ml():
                     
             elif hasattr(model, 'coef_'):
                 # Linear models: use absolute coefficients
-                importance_scores = np.abs(model.coef_.flatten())
+                importance_scores = linear_model_importance(model.coef_)
                 # Get expanded feature names from preprocessor
                 if hasattr(st.session_state.best_model, 'named_steps') and 'preprocess' in st.session_state.best_model.named_steps:
                     preprocessor = st.session_state.best_model.named_steps['preprocess']
@@ -6647,8 +6759,9 @@ def page_ml():
                 # Debug info removed to avoid Windows encoding errors
                 
                 # Step 4: Ensure feature names match importance scores length
-                if len(feature_names) != len(importance_normalized):
-                    feature_names = feature_names[:len(importance_normalized)]
+                feature_names, importance_normalized = align_importance_lengths(
+                    feature_names, importance_normalized
+                )
                 
                 # Step 5: Create ML-specific DataFrame with normalized importances
                 ml_importance_df = pd.DataFrame({
@@ -6977,7 +7090,7 @@ def page_ml():
                     
             elif hasattr(model, 'coef_'):
                 # Linear models: use absolute coefficients
-                importance_scores = np.abs(model.coef_.flatten())
+                importance_scores = linear_model_importance(model.coef_)
                 # Get expanded feature names from preprocessor
                 feature_names = []
                 if hasattr(st.session_state.best_model, 'named_steps') and 'preprocess' in st.session_state.best_model.named_steps:
@@ -7029,8 +7142,9 @@ def page_ml():
                 # Debug info removed to avoid Windows encoding errors
                 
                 # Step 4: Ensure feature names match importance scores length
-                if len(feature_names) != len(importance_normalized):
-                    feature_names = feature_names[:len(importance_normalized)]
+                feature_names, importance_normalized = align_importance_lengths(
+                    feature_names, importance_normalized
+                )
                 
                 # Step 5: Create DataFrame with normalized importances
                 importance_df = pd.DataFrame({
@@ -7059,6 +7173,7 @@ def page_ml():
                 
                 # Display chart with proper validation
                 if fig_importance is not None:
+                    fig_importance.update_layout(height=max(420, 32 * len(importance_df)))
                     st.plotly_chart(fig_importance, use_container_width=True, key="classification_feature_importance")
                 else:
                     st.error("Unable to generate feature importance visualization")
@@ -11099,9 +11214,14 @@ def page_geostrata_pro():
             )
         
         with col2:
+            # Both boxes default to the first numeric column unless Y starts
+            # on the next column. The same column on both axes labels the
+            # chart "Y Coordinate" twice and draws a diagonal line.
+            y_index = 1 if len(numeric_cols) > 1 else 0
             y_col = st.selectbox(
                 "📍 Y Coordinate Column",
                 numeric_cols,
+                index=y_index,
                 key="geostrata_y",
                 help="Select column containing Y coordinates (e.g., Northing, Latitude)"
             )
@@ -11199,10 +11319,13 @@ def page_geostrata_pro():
                             color=variable_cols[0],
                             size_max=10,
                             title=f"Spatial Distribution of {variable_cols[0]}",
-                            labels={x_col: "X Coordinate", y_col: "Y Coordinate"},
                             color_continuous_scale="viridis"
                         )
-                        fig.update_layout(height=500)
+                        fig.update_layout(
+                            height=500,
+                            xaxis_title=f"X Coordinate ({x_col})",
+                            yaxis_title=f"Y Coordinate ({y_col})",
+                        )
                         st.plotly_chart(fig, use_container_width=True)
                     else:
                         # Multiple variables - subplot grid

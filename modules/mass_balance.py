@@ -50,7 +50,9 @@ def mass_balance_check(
     if missing:
         return {"error": f"Missing columns: {missing}"}
 
-    data = df[required].dropna()
+    data = df[required].apply(pd.to_numeric, errors="coerce").dropna()
+    if data.empty:
+        return {"error": "Feed, concentrate, and tail mass need numeric columns."}
     total = data[feed_col]
     outflow = data[concentrate_col] + data[tail_col]
     imbalance = ((outflow - total) / total.replace(0, np.nan) * 100).abs()

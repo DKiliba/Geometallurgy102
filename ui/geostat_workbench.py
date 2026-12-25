@@ -537,7 +537,14 @@ def run_estimation(
     use_scores = bool(normal_score and abs(skew) >= 1.0)
     scores = normal_scores(sv) if use_scores else sv
     elevation = samples["z"].to_numpy(dtype=float) if "z" in samples.columns else None
-    h, gamma, counts, *_rest = experimental_variogram(sx, sy, scores, n_lags=n_lags, elevation=elevation)
+    # Each lag needs several pairs. A short table with the default lag count
+    # can leave fewer than four occupied lags, so step the lag count down
+    # until the experimental variogram has enough points to fit.
+    lags_used = max(int(n_lags), 4)
+    h, gamma, counts, *_rest = experimental_variogram(sx, sy, scores, n_lags=lags_used, elevation=elevation)
+    while len(h) < 4 and lags_used > 4:
+        lags_used -= 1
+        h, gamma, counts, *_rest = experimental_variogram(sx, sy, scores, n_lags=lags_used, elevation=elevation)
     if len(h) < 4:
         raise ValueError("Not enough sample pairs to fit a variogram. Check coordinates and the variable.")
     table = compare_models(h, gamma, counts)
@@ -548,7 +555,7 @@ def run_estimation(
     model = _variogram_dict(str(winner["Model"]), winner["_fit"])
     directions = []
     for name, azimuth in DIRECTIONS:
-        dh, dg, dc, *_ignored = experimental_variogram(sx, sy, scores, n_lags=n_lags, elevation=elevation, azimuth=azimuth)
+        dh, dg, dc, *_ignored = experimental_variogram(sx, sy, scores, n_lags=lags_used, elevation=elevation, azimuth=azimuth)
         directions.append({
             "Direction": name,
             "Experimental range": None if len(dh) == 0 else round(experimental_range(dh, dg), 2),
@@ -666,6 +673,8 @@ def run_estimation(
         "skew": skew,
         "n_samples": int(len(sv)),
         "n_duplicates": n_duplicates,
+        "lags_used": int(lags_used),
+        "lags_requested": int(n_lags),
         "cutoff": chosen_cutoff,
         "probability": probability,
         "tonnage": tonnage,
@@ -792,6 +801,8 @@ def render_geostat_workbench(df: pd.DataFrame | None) -> None:
             "ml_rmse": rk.get("ml_rmse"),
             "domain": domain_choice,
             "n_samples": fitted["n_samples"],
+            "lags_used": fitted.get("lags_used"),
+            "lags_requested": fitted.get("lags_requested"),
         }
         estimate = fitted["estimate"]
         variance = fitted["variance"]
@@ -842,6 +853,10 @@ def render_geostat_workbench(df: pd.DataFrame | None) -> None:
         f"Best model: **{study['model']}** · nugget {study['nugget']} · "
         f"sill {study['sill']} · range {study['range']} · fit RMSE {study['fit_rmse']}"
     )
+    if study.get("lags_used") and study.get("lags_requested") and study["lags_used"] != study["lags_requested"]:
+        st.caption(
+            f"Used {study['lags_used']} lags instead of {study['lags_requested']} so each lag keeps enough sample pairs."
+        )
     if study.get("nugget_ratio") is not None and study["nugget_ratio"] > 0.6:
         st.warning("A high nugget-to-sill ratio means short-scale noise dominates. Kriging will stay close to the local mean.")
     elif study.get("nugget_ratio") is not None and study["nugget_ratio"] < 0.2:
