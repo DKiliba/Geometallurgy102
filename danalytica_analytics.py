@@ -5984,12 +5984,23 @@ def page_ml():
     if df is None or df.empty:
         st.warning("Upload and prepare data first.")
         return
+    from modules.ml_candidate_ranking import frame_order_hash, positional_frame
+
+    # Work on a positional copy so duplicate index labels cannot widen the holdout.
+    df = positional_frame(df)
+    data_hash = frame_order_hash(df)
 
     st.markdown("Train multiple models and compare performance.")
 
     # Target first. Ranking and the suggested feature set follow the holdout.
     cols = df.columns.tolist()
     suggested_target = st.session_state.get("suggested_ml_target")
+    if st.session_state.get("_ml_target_data_hash") != data_hash:
+        if suggested_target in cols:
+            st.session_state["_ml_target"] = suggested_target
+        elif st.session_state.get("_ml_target") not in cols:
+            st.session_state["_ml_target"] = cols[0]
+        st.session_state["_ml_target_data_hash"] = data_hash
     target_index = cols.index(suggested_target) if suggested_target in cols else 0
     target = st.selectbox("Target variable", cols, index=target_index, key="_ml_target")
     test_size = st.slider("Test size (fraction)", min_value=0.1, max_value=0.5, value=0.2, step=0.05)
@@ -6091,10 +6102,14 @@ def page_ml():
 
     try:
         from modules.data_quality_gaps import leaky_variable_flags
-        from modules.ml_candidate_ranking import candidate_columns, rank_candidates, suggest_features
+        from modules.ml_candidate_ranking import candidate_columns, rank_training_candidates, suggest_features
 
         holdout_coords = [split_east, split_north] if strategy == "Coordinate block holdout" else []
-        holdout_ids = [hole_column] if strategy == "Hole holdout" and hole_column else []
+        holdout_ids = []
+        if strategy == "Hole holdout" and hole_column:
+            holdout_ids.append(hole_column)
+        if strategy in ("Group holdout", "Group k-fold") and group_column:
+            holdout_ids.append(group_column)
         leak_flags = leaky_variable_flags(df.loc[train_idx], target=target)
         eligible, excluded = candidate_columns(
             df,
@@ -6105,13 +6120,15 @@ def page_ml():
         )
         st.markdown("**Candidate ranking**")
         st.caption(
-            "Numeric columns are scored on the training rows by absolute Spearman correlation and mutual information. "
-            "A category is scored separately and labeled as a category. A high score is co-movement in this table, not a cause."
+            "Numeric regression columns are scored on the training rows by absolute Spearman correlation and mutual information. "
+            "A classification target uses a class association that does not depend on label order, plus mutual information. "
+            "A category is scored separately and labeled as a category. Scores are combined by rank within this table. "
+            "A high score is co-movement in this table, not a cause."
         )
         if excluded:
             st.markdown("Set aside from the automatic suggestion. These columns stay available in the feature list.")
             st.dataframe(pd.DataFrame(excluded), use_container_width=True, hide_index=True)
-        ranking = rank_candidates(df.loc[train_idx], target, eligible, task=task)
+        ranking = rank_training_candidates(df, train_idx, target, eligible, task=task)
         if ranking.empty:
             st.info("No candidate columns were left to rank. Add features by hand.")
             suggested = []
@@ -6121,6 +6138,7 @@ def page_ml():
                 "kind": "Kind",
                 "spearman": "Spearman",
                 "abs_spearman": "Absolute Spearman",
+                "class_association": "Class association",
                 "mutual_information": "Mutual information",
                 "category_score": "Category score",
                 "usable_rows": "Usable rows",
@@ -6135,7 +6153,32 @@ def page_ml():
                 st.info("No feature set was suggested. Choose columns by hand.")
     except Exception as rank_exc:
         st.warning(f"Candidate ranking could not be shown: {rank_exc}")
-        suggested = [c for c in cols if c != target][: min(5, len(cols) - 1)]
+        suggested = []
+        try:
+            from modules.data_quality_gaps import leaky_variable_flags
+            from modules.ml_candidate_ranking import candidate_columns, suggestion_cap
+
+            holdout_coords = [split_east, split_north] if strategy == "Coordinate block holdout" else []
+            holdout_ids = []
+            if strategy == "Hole holdout" and hole_column:
+                holdout_ids.append(hole_column)
+            if strategy in ("Group holdout", "Group k-fold") and group_column:
+                holdout_ids.append(group_column)
+            leak_flags = leaky_variable_flags(df.loc[train_idx], target=target)
+            eligible, excluded = candidate_columns(
+                df,
+                target,
+                holdout_coordinates=holdout_coords,
+                holdout_identifiers=holdout_ids,
+                leak_flags=leak_flags,
+            )
+            if excluded:
+                st.dataframe(pd.DataFrame(excluded), use_container_width=True, hide_index=True)
+            suggested = eligible[: suggestion_cap(n_train)]
+            st.caption("Ranking failed, so the suggestion uses only columns that passed the same exclusions.")
+        except Exception:
+            st.info("No safe feature suggestion is available. Choose columns by hand.")
+            suggested = []
 
     feature_options = [c for c in cols if c != target]
     suggest_token = (
@@ -6148,9 +6191,11 @@ def page_ml():
         str(split_east),
         str(split_north),
         str(group_column),
-        tuple(map(str, train_idx)),
+        tuple(map(int, train_idx)),
+        tuple(map(int, test_idx)),
         tuple(map(str, df.columns)),
         int(len(df)),
+        data_hash,
     )
     if st.session_state.get("_ml_feature_suggest_token") != suggest_token:
         st.session_state["_ml_features"] = [c for c in suggested if c in feature_options]
@@ -6312,7 +6357,7 @@ def page_ml():
             )
 
     cache_key = (
-        int(pd.util.hash_pandas_object(df, index=True).sum()),
+        data_hash,
         str(target),
         tuple(features),
         str(task),
@@ -6328,9 +6373,16 @@ def page_ml():
         bool(add_missing_indicators),
         bool(use_extended_models),
         tuple(model_specs.keys()),
+        tuple(map(int, X_train.index)),
+        tuple(map(int, X_test.index)),
     )
     cached = st.session_state.get("ml_comparison_cache")
-    cache_hit = isinstance(cached, dict) and cached.get("key") == cache_key and cached.get("models")
+    cache_hit = (
+        isinstance(cached, dict)
+        and cached.get("key") == cache_key
+        and cached.get("models")
+        and cached.get("complete")
+    )
 
     if cache_hit:
         trained_models = cached["models"]
@@ -6371,12 +6423,13 @@ def page_ml():
                 st.warning(train_warnings[-1])
             progress.progress(i/total)
 
-        if results:
+        if results and not train_warnings and len(results) == len(model_specs):
             st.session_state.ml_comparison_cache = {
                 "key": cache_key,
                 "models": trained_models,
                 "results": results,
                 "warnings": train_warnings,
+                "complete": True,
             }
             st.session_state["_ml_active_model"] = pd.DataFrame(results).sort_values(
                 by=("R2" if task == "regression" else "Accuracy"), ascending=False
@@ -6429,6 +6482,7 @@ def page_ml():
     st.session_state.ml_comparison_models = trained_models
     st.session_state.best_model = trained_models[best_name]
     st.session_state.ml_active_model_name = best_name
+    st.session_state.ml_leading_model_name = leading_name
     st.session_state.best_model_type = task
     st.session_state.ml_feature_names = features
     st.session_state.ml_target_name = target
@@ -10756,6 +10810,22 @@ def page_process_control():
 # PDF Report Generation
 # -----------------------------
 
+def _report_active_model_label() -> str:
+    """Name the model the report will describe, without calling a switched model the best."""
+    model = st.session_state.get("best_model")
+    name = st.session_state.get("ml_active_model_name")
+    stored = st.session_state.get("ml_comparison_models") or {}
+    leading = st.session_state.get("ml_leading_model_name")
+    if name and stored.get(name) is model:
+        if leading and name != leading:
+            return f"{name} (selected; holdout leader was {leading})"
+        return str(name)
+    if model is None:
+        return "none"
+    step = model.named_steps.get("model") if hasattr(model, "named_steps") else model
+    return type(step).__name__
+
+
 def generate_comprehensive_report():
     """Generate a comprehensive PDF report of all three pages (ML, Predictions, Reverse Engineering)"""
     from ui.study_metrics import format_study_markdown
@@ -10816,7 +10886,7 @@ def generate_comprehensive_report():
                 **Dataset:** {len(st.session_state.df)} records with {len(st.session_state.df.columns)} features
                 **Target Variable:** {st.session_state.ml_target_name}
                 **Model Type:** {st.session_state.best_model_type}
-                **Best Model:** {st.session_state.get("ml_active_model_name") or type(st.session_state.best_model).__name__}
+                **Active Model:** {_report_active_model_label()}
                 
                 ## Key Findings
                 - **Data Quality:** {len(st.session_state.df)} records analyzed
@@ -10837,7 +10907,7 @@ def generate_comprehensive_report():
                     
                     ## Model Information
                     - **Model Type:** {st.session_state.best_model_type}
-                    - **Algorithm:** {st.session_state.get("ml_active_model_name") or type(st.session_state.best_model).__name__}
+                    - **Algorithm:** {_report_active_model_label()}
                     - **Features Used:** {', '.join(st.session_state.ml_feature_names)}
                     - **Target Variable:** {st.session_state.ml_target_name}
                     
