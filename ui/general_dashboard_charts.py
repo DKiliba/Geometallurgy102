@@ -31,6 +31,12 @@ def esc(value) -> str:
 
 
 def chart_title(ch: dict, ds: Dataset, config: dict | None = None) -> str:
+    groups = ch.get("combined_groups") or []
+    if len(groups) > 1:
+        name = " / ".join(label(g) for g in groups)
+        ch = dict(ch, group=name)
+        if ch.get("count_category"):
+            ch["parameters"] = [name]
     params = ch["parameters"]
     names = ", ".join(label(p) for p in params[:3])
     if len(params) > 3:
@@ -136,8 +142,31 @@ def _add_trend(fig, ch, x, y, name, color, secondary=False):
         fig.add_trace(trace)
 
 
+def _combined_chart(ds: Dataset, ch: dict) -> tuple[Dataset, dict]:
+    """Group a chart by the combination of all categorical columns selected for it."""
+    groups = ch.get("combined_groups") or []
+    if len(groups) < 2:
+        return ds, ch
+    name = " / ".join(label(g) for g in groups)
+    while name in ds.raw.columns:
+        name += " "
+    series = [ds.cat(g) for g in groups]
+    combined = series[0].copy()
+    for g, values in zip(groups[1:], series[1:]):
+        combined = combined + " / " + values
+    combined = combined.astype(object)
+    # Share the original records; only this chart reads the derived category.
+    derived = Dataset(raw=ds.raw, time=ds.time, frequency=ds.frequency, cache=dict(ds.cache))
+    derived.cache[("cat", name)] = combined
+    chart = dict(ch, group=name)
+    if chart.get("count_category"):
+        chart["parameters"] = [name]
+    return derived, chart
+
+
 def build_chart(ds: Dataset, config: dict, ch: dict, start=None, end=None):
     """Return (figure, notes). Figure is None when the chart cannot be drawn."""
+    ds, ch = _combined_chart(ds, ch)
     kind = ch["type"]
     category_chart = (
         kind in ("Donut", "Pie")

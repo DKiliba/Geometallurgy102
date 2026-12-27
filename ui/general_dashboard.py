@@ -24,7 +24,7 @@ from ui.general_dashboard_data import (
     MAX_CHARTS, MAX_KPIS, MAX_RULES, OPERATORS, RANGE_OPTIONS, SEVERITIES,
     TARGET_BASES, TARGET_SOURCES, TRENDS, Dataset, aggregate_groups, apply_filters,
     default_aggregation, default_config, evaluate_alerts, finite, fmt, inspect_columns,
-    kpi_result, label, make_chart, make_kpi, next_id, normalize, reconcile_config,
+    kpi_result, label, make_chart, make_kpi, next_id, normalize, reconcile_config, referenced_columns,
     summary_table, validate_config, add_record_count, alert_rule_summary, automatic_title,
     aggregated_alert_values, available_periods, breakdown_table, is_partial, period_label, period_start, reporting_scope,
     source_records, statistics_table, PERIOD_NOUNS, period_values,
@@ -545,16 +545,55 @@ def _filters(ds: Dataset, config: dict):
 
     active = sum(bool(v) for v in f["groups"].values()) + len(f["numeric"])
     shown_selection = display_config(config)
+    independent_groups, independent_params = [], []
+    selection = get_selection(config)
+    if shown_selection is not config:
+        categories = set(selection.get("categories", []))
+        independent = list(selection.get("kpis") or [])
+        for ch in shown_selection["charts"]:
+            key = ch.get("selection_key")
+            if key in selection.get("charts", {}):
+                independent.extend(ch["parameters"])
+                independent.extend(ch.get("secondary", []))
+                independent.extend(ch.get("combined_groups", []))
+                independent.extend(c for c in (ch.get("x"), ch.get("group")) if c is not None)
+                independent.extend(selection["charts"][key].get("columns") or [])
+        for c in dict.fromkeys(independent):
+            if c not in ds.raw.columns or c == config.get("date"):
+                continue
+            if c in categories:
+                independent_groups.append(c)
+            else:
+                independent_params.append(c)
     filter_groups = list(dict.fromkeys(
-        (shown_selection["groups"] if "_custom_selection" in shown_selection else []) + config["groups"]
+        (shown_selection["groups"] if "_custom_selection" in shown_selection else [])
+        + independent_groups + config["groups"]
     ))
     filter_params = list(dict.fromkeys(
-        (shown_selection["parameters"] if "_custom_selection" in shown_selection else []) + config["parameters"]
+        (shown_selection["parameters"] if "_custom_selection" in shown_selection else [])
+        + independent_params + config["parameters"]
     ))
+    if shown_selection is not config:
+        filter_groups = list(dict.fromkeys(filter_groups + [g for g, v in f["groups"].items() if v]))
+        filter_params = list(dict.fromkeys(filter_params + [r["parameter"] for r in f["numeric"]]))
     with st.expander(f"Group and parameter filters ({active} active)" if active else "Group and parameter filters",
                      expanded=bool(active)):
         if filter_groups:
             groups = filter_groups
+            if shown_selection is not config and len(filter_groups) > 12:
+                picker = _key("additional_filter_groups")
+                additional = [g for g in st.session_state.get(picker, []) if g in filter_groups]
+                if picker in st.session_state and list(st.session_state[picker]) != additional:
+                    st.session_state[picker] = additional
+                additional = st.multiselect(
+                    "Additional category filters", filter_groups, key=picker, format_func=label,
+                    max_selections=12, placeholder="Search for a category to filter",
+                    help="The first 12 categories and all active filters are shown. Choose other categories here.",
+                )
+                visible = set(filter_groups[:12]) | set(additional) | {
+                    g for g, v in f["groups"].items() if v
+                }
+                groups = [g for g in filter_groups if g in visible]
             # Render in rows to keep filters compact.
             for i in range(0, len(groups), 3):
                 cols = st.columns(min(3, len(groups) - i))
@@ -1065,9 +1104,18 @@ def _chart_selection_controls(config, types):
     if separate:
         def columns_changed(widget):
             cfg = _streamlit.session_state[STATE]
-            chart_override(cfg)["columns"] = list(_streamlit.session_state[widget])
-            chart_override(cfg).pop("group", None)
-            chart_override(cfg).pop("clear_group", None)
+            o = chart_override(cfg)
+            previous = list(o.get("columns") or [])
+            chosen = list(_streamlit.session_state[widget])
+            o["columns"] = chosen
+            previous_categories = [c for c in previous if types.get(c) == "category"]
+            chosen_categories = [c for c in chosen if types.get(c) == "category"]
+            if previous_categories != chosen_categories:
+                for field in ("group", "clear_group", "axis"):
+                    o.pop(field, None)
+                if previous_categories and not chosen_categories:
+                    o["clear_group"] = True
+                    o["axis"] = "Time" if cfg.get("date") else "Category"
             update_categories(cfg, types)
 
         _selection_widget("Columns for this chart", list(types), override["columns"],
@@ -1089,9 +1137,14 @@ def _chart_selection_controls(config, types):
             st.selectbox("Chart type for this chart", kind_options, index=kind_options.index(current_type),
                          key=type_key, on_change=set_type)
         with c2:
-            group_options = [None] + list(types)
+            group_options = ([] if category_only else [None]) + [
+                c for c in types if types[c] == "category"
+            ]
             group_key = _key(f"selection_chart_group_{token}")
             current_group = ch.get("group") if ch.get("group") in types else None
+            # Keep an existing grouping inherited from the automatic layout.
+            if current_group is not None and current_group not in group_options:
+                group_options.append(current_group)
             if group_key in st.session_state and st.session_state[group_key] != current_group:
                 st.session_state[group_key] = current_group
 
@@ -1112,7 +1165,7 @@ def _chart_selection_controls(config, types):
             st.selectbox("Compare by category", group_options, index=group_options.index(current_group),
                          format_func=lambda c: "No grouping" if c is None else label(c),
                          key=group_key, on_change=set_group)
-        st.caption("Select a categorical column together with numeric columns to compare those measurements across its categories. A chart containing only categorical columns counts records.")
+        st.caption("Select categorical columns together with numeric columns to compare those measurements across categories. Multiple categorical columns are combined into groups. A chart containing only categorical columns counts records.")
 
         if extra:
             def remove():
@@ -1682,7 +1735,9 @@ def _configure_save(df, info, config):
     uploaded = st.file_uploader("Restore a dashboard configuration", type=["json"], key=_key("restore_config"))
     if uploaded is not None and st.button("Apply saved configuration", type="primary", key=_key("apply_config")):
         try:
-            restored = validate_config(uploaded.getvalue(), df)
+            restored = validate_config(uploaded.getvalue(), df, reconcile_missing=True)
+            original = json.loads(uploaded.getvalue())
+            missing = sorted(referenced_columns(original) - set(df.columns))
             if info.get("record_count"):
                 restored["_record_count"] = info["record_count"]
             else:
@@ -1694,6 +1749,11 @@ def _configure_save(df, info, config):
             st.error(f"Could not restore the configuration: {exc}")
         else:
             _replace(restored)
+            if missing:
+                st.session_state["gd_restore_notice"] = (
+                    "The saved configuration was restored without columns that are unavailable in this dataset: "
+                    + ", ".join(label(c) for c in missing) + "."
+                )
             st.rerun()
     st.markdown("---")
     if st.button("Reset dashboard to automatic layout", key=_key("reset_dashboard")):
@@ -1903,6 +1963,9 @@ def render_general_dashboard():
     _header(config["title"],
             f"{filename}  ·  {len(df):,} records  ·  {column_count:,} columns", "Uploaded data")
     _title_editor(df, config)
+    notice = st.session_state.pop("gd_restore_notice", None)
+    if notice:
+        st.warning(notice)
     if config.get("selection"):
         update_categories(config, column_types(df, info, config))
     _parameter_selector(df, info, config)

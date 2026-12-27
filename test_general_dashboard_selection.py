@@ -1,3 +1,4 @@
+import copy
 import json
 import unittest
 
@@ -53,10 +54,20 @@ class DashboardSelectionTests(unittest.TestCase):
             kpis = [kpi_result(ds, shown, k) for k in shown["kpis"]]
             self.assertEqual(kpis[0]["value"], "East")
             self.assertIn("Most frequent category", kpi_html(kpis[0]))
+            self.assertIn('title="East">East</div>', kpi_html(kpis[0]))
             self.assertEqual(len(kpi_table(kpis)), 3)
             for ch in shown["charts"]:
                 fig, notes = build_chart(ds, shown, ch)
                 self.assertIsNotNone(fig, (chart_title(ch, ds, shown), notes))
+                self.assertEqual(len(fig.data), 1)
+                trace = fig.data[0]
+                if ch.get("group") == "Region":
+                    self.assertEqual(list(trace.y), ["East"])
+                    self.assertEqual(sum(trace.x), 4.0 if frequency == "Daily" else 7.0)
+                else:
+                    parameter = ch["parameters"][0]
+                    self.assertEqual(trace.name, parameter)
+                    self.assertEqual(float(pd.Series(trace.y, dtype=float).sum()), float(self.df[parameter].sum()))
             self.assertEqual(statistics_table(ds, shown)["Parameter"].tolist(), ["Orders", "Sales"])
             self.assertEqual(summary_table(ds, shown).columns.tolist(),
                              ["Period", "Records", "Region (Most frequent)", "Orders (Sum)", "Sales (Sum)"])
@@ -73,11 +84,13 @@ class DashboardSelectionTests(unittest.TestCase):
         s["kpis"] = ["Score", "Region"]
         s["charts"] = {f"chart:{first['id']}": {"columns": ["Orders", "Region"]}}
         update_categories(self.c, column_types(self.df, self.info, self.c))
+        original = copy.deepcopy(self.c)
         shown = display_config(self.c)
         self.assertEqual([k["parameter"] for k in shown["kpis"]], ["Score", "Region"])
         self.assertEqual(shown["charts"][0]["parameters"], ["Orders"])
         self.assertEqual(shown["charts"][0]["group"], "Region")
-        self.assertEqual(shown["parameters"], self.c["parameters"])
+        self.assertEqual(shown["parameters"], original["parameters"])
+        self.assertEqual(self.c, original)
 
         shown = self.choose(["Sales"], kpis=["Orders"])
         self.assertEqual([k["parameter"] for k in shown["kpis"]], ["Orders"])
@@ -109,6 +122,11 @@ class DashboardSelectionTests(unittest.TestCase):
         bad["selection"]["columns"] = ["Unknown"]
         with self.assertRaises(ValueError):
             validate_config(bad, self.df)
+        adapted = validate_config(bad, self.df, reconcile_missing=True)
+        self.assertEqual(adapted["selection"]["columns"], [])
+        bad["selection"]["columns"] = [123]
+        with self.assertRaises(ValueError):
+            validate_config(bad, self.df, reconcile_missing=True)
 
         # A selected column need not be part of the original mapping.
         self.c["parameters"].remove("Score")
@@ -118,6 +136,40 @@ class DashboardSelectionTests(unittest.TestCase):
         reduced, changed = reconcile_config(self.c, self.df.drop(columns=["Score"]))
         self.assertTrue(changed)
         self.assertEqual(reduced["selection"]["columns"], ["Orders"])
+
+    def test_multiple_chart_categories_and_cleared_groups(self):
+        self.df["Channel"] = ["Online", "Online", "Store", "Online"]
+        self.info = inspect_columns(self.df)
+        ds = Dataset.create(self.df, "Date", "Monthly")
+        shown = self.choose(["Orders"], charts={"extra:1": {"columns": ["Region", "Channel"]}})
+        ch = shown["charts"][-1]
+        fig, notes = build_chart(ds, shown, ch)
+        self.assertIsNotNone(fig, notes)
+        self.assertEqual(set(fig.data[0].y), {"East / Store", "East / Online"})
+        self.assertIn("Region / Channel", chart_title(ch, ds, shown))
+        self.assertEqual(source_records(ds, shown).columns.tolist(), ["Date", "Orders", "Region", "Channel"])
+
+        shown = self.choose(["Orders"], charts={"extra:1": {"columns": ["Sales", "Region", "Channel"]}})
+        fig, notes = build_chart(ds, shown, shown["charts"][-1])
+        self.assertIsNotNone(fig, notes)
+        self.assertEqual(set(fig.data[0].x), {"East / Store", "East / Online"})
+        self.assertEqual(sum(fig.data[0].y), 70.0)
+
+        shown = self.choose(["Region"], charts={
+            "column:Region": {"columns": ["Region"], "clear_group": True, "axis": "Time"}
+        })
+        fig, notes = build_chart(ds, shown, shown["charts"][0])
+        self.assertIsNotNone(fig, notes)
+        self.assertEqual(list(fig.data[0].y), ["East"])
+
+        reduced = self.df.drop(columns=["Channel"])
+        saved = copy.deepcopy(self.c)
+        saved["selection"]["columns"] = ["Channel", "Orders"]
+        saved["selection"]["charts"] = {"extra:1": {"columns": ["Channel", "Sales"], "group": "Channel"}}
+        restored = validate_config(saved, reduced, reconcile_missing=True)
+        self.assertEqual(restored["selection"]["columns"], ["Orders"])
+        self.assertEqual(restored["selection"]["charts"]["extra:1"]["columns"], ["Sales"])
+        self.assertNotIn("group", restored["selection"]["charts"]["extra:1"])
 
 
 if __name__ == "__main__":

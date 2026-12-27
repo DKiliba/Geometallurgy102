@@ -1081,7 +1081,7 @@ def referenced_columns(config: dict) -> set[str]:
     return refs
 
 
-def validate_config(payload, df: pd.DataFrame) -> dict:
+def validate_config(payload, df: pd.DataFrame, reconcile_missing: bool = False) -> dict:
     """Validate an imported dashboard configuration against the current dataset."""
     if isinstance(payload, (bytes, str)):
         if len(payload) > 1_000_000:
@@ -1094,6 +1094,7 @@ def validate_config(payload, df: pd.DataFrame) -> dict:
         raise ValueError("This file is not a supported DANALYTICA dashboard configuration.")
     c = copy.deepcopy(payload)
     columns = set(df.columns)
+    adapt = reconcile_missing and isinstance(c.get("selection"), dict)
 
     def require(condition, message):
         if not condition:
@@ -1102,7 +1103,8 @@ def validate_config(payload, df: pd.DataFrame) -> dict:
     def col(value, optional=False):
         if value is None and optional:
             return
-        require(isinstance(value, str) and value in columns, f"Column {value!r} is not available in the current dataset.")
+        require(isinstance(value, str) and (adapt or value in columns),
+                f"Column {value!r} is not available in the current dataset.")
 
     def choice(value, options, field):
         require(value in options, f"Invalid value for {field}.")
@@ -1231,6 +1233,8 @@ def validate_config(payload, df: pd.DataFrame) -> dict:
         validate_selection(c, col)
 
     c["next_id"] = max(ids or {0})
+    if adapt:
+        c, _ = reconcile_config(c, df)
     return c
 
 

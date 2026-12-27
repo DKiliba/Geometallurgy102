@@ -160,8 +160,23 @@ def _apply_chart_override(config: dict, ch: dict, override: dict, categories: se
         ch["group"] = None
     if override.get("axis") and not ch.get("count_category"):
         ch["axis"] = override["axis"]
-    if ch.get("count_category") and ch.get("group"):
-        ch["parameters"] = [ch["group"]]
+    if ch.get("count_category"):
+        if not ch.get("group"):
+            original = [c for c in (cols or []) if c in categories]
+            ch["group"] = original[0] if original else (ch["parameters"][0] if ch["parameters"] else None)
+        ch["parameters"] = [ch["group"]] if ch.get("group") is not None else []
+    if cols is not None:
+        cats = [c for c in cols if c in categories]
+        if len(cats) > 1 and not override.get("clear_group"):
+            explicit = override.get("group")
+            if explicit is None or explicit in cats:
+                combined = list(cats)
+                if explicit is not None:
+                    combined = [explicit] + [c for c in cats if c != explicit]
+                ch["group"] = combined[0]
+                ch["combined_groups"] = combined
+                if ch.get("count_category"):
+                    ch["parameters"] = [combined[0]]
     return ch
 
 
@@ -264,6 +279,7 @@ def display_config(config: dict) -> dict:
                 visible.extend(ch["parameters"])
                 visible.extend(ch.get("secondary", []))
                 visible.extend(c for c in (ch.get("x"), ch.get("group")) if c is not None)
+                visible.extend(overrides[ch["selection_key"]].get("columns") or [])
         out["_record_columns"] = list(dict.fromkeys(visible))
         numeric_visible = {c for c in visible if c not in categories}
         out["targets"] = [t for t in config["targets"] if t["parameter"] in numeric_visible]
