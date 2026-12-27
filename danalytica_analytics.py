@@ -15466,6 +15466,7 @@ PAGE_LABELS = {
     "📤 Data Upload & Cleaning": "Data upload",
     "📋 Workflow Templates": "Workflows",
     "🔧 Feature Engineering": "Feature engineering",
+    "📊 General Dashboard": "General dashboard",
     "📊 Visualizations": "Charts",
     "📈 Statistics": "Statistics",
     "🎯 Process Control": "Process control",
@@ -15510,7 +15511,7 @@ def main():
 
         nav_sections = {
             "Data": ["📤 Data Upload & Cleaning", "📋 Workflow Templates", "🔧 Feature Engineering"],
-            "Explore": ["📊 Visualizations", "📈 Statistics", "🎯 Process Control"],
+            "Explore": ["📊 General Dashboard", "📊 Visualizations", "📈 Statistics", "🎯 Process Control"],
             "Model": [
                 "🤖 Machine Learning", "📊 Insight Dashboard", "🤖 ML Workbench", "🔮 Predictions",
                 "🧠 Reverse Engineering", "📈 Forecasting", "📡 Model Monitoring",
@@ -15556,6 +15557,9 @@ def main():
             page_workflow_templates()
         else:
             st.error("Workflow templates module not available.")
+    elif page == "📊 General Dashboard":
+        from ui.general_dashboard import render_general_dashboard
+        render_general_dashboard()
     elif page == "📊 Visualizations":
         page_visualizations()
     elif page == "📈 Statistics":
