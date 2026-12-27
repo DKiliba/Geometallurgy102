@@ -239,10 +239,100 @@ def _css():
 .main:has(.gd-root) [data-testid="stFileUploader"] small {color:#c4d2e2 !important;}
 .main:has(.gd-root) [data-testid="stForm"] {border-color:#29405b !important;background:#0d1b2d !important;}
 .main:has(.gd-root) hr {background:#22364d !important;margin:1rem 0 !important;}
-.main:has(.gd-root) [data-testid="stRadio"] > div {gap:.25rem;}
-.main:has(.gd-root) [data-testid="stRadio"] label {padding:.2rem .35rem;}
-.main:has(.gd-root) [data-testid="stRadio"] label[data-checked="true"] {
- background:#173b60 !important;border-radius:7px;outline:1px solid #3b9eff;}
+.main:has(.gd-root) [data-testid="stRadio"] [role="radiogroup"] {gap:6px;flex-wrap:wrap;}
+.main:has(.gd-root) [data-testid="stRadio"] label[data-baseweb="radio"] {
+ background:#101f33 !important;border:1px solid #405a76 !important;border-radius:8px !important;
+ padding:7px 13px !important;margin:0 !important;cursor:pointer;min-height:38px;
+ align-items:center;transition:background .12s,border-color .12s;}
+.main:has(.gd-root) [data-testid="stRadio"] label[data-baseweb="radio"] > div:first-child {
+ box-sizing:border-box !important;width:16px !important;height:16px !important;min-width:16px !important;
+ border:2px solid #a9bdd2 !important;border-radius:50% !important;background:transparent !important;
+ display:flex !important;align-items:center;justify-content:center;margin-right:8px !important;}
+.main:has(.gd-root) [data-testid="stRadio"] label[data-baseweb="radio"] > div:first-child > div {
+ background:transparent !important;width:6px !important;height:6px !important;border-radius:50% !important;}
+.main:has(.gd-root) [data-testid="stRadio"] label[data-baseweb="radio"]:hover {
+ background:#19324e !important;border-color:#79bfff !important;}
+.main:has(.gd-root) [data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked) {
+ background:#155da3 !important;border-color:#8dccff !important;box-shadow:0 0 0 1px #8dccff inset;}
+.main:has(.gd-root) [data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked) > div:first-child {
+ background:#fff !important;border-color:#fff !important;}
+.main:has(.gd-root) [data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked) > div:first-child > div {
+ background:#155da3 !important;}
+.main:has(.gd-root) [data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked) p {
+ color:#fff !important;font-weight:700 !important;}
+.main:has(.gd-root) [data-testid="stRadio"] label[data-baseweb="radio"]:has(input:focus-visible),
+.main:has(.gd-root) [data-testid="stCheckbox"] label:has(input:focus-visible) {
+ outline:3px solid #f5c451 !important;outline-offset:2px;}
+
+.main:has(.gd-root) [data-testid="stCheckbox"] label[data-baseweb="checkbox"] > span:first-child {
+ box-sizing:border-box !important;width:18px !important;height:18px !important;min-width:18px !important;
+ border:2px solid #a9bdd2 !important;border-radius:4px !important;background:#101f33 !important;
+ color:#fff !important;position:relative;}
+.main:has(.gd-root) [data-testid="stCheckbox"] label[data-baseweb="checkbox"]:has(input:checked) > span:first-child {
+ background:#1970bd !important;border-color:#8dccff !important;}
+.main:has(.gd-root) [data-testid="stCheckbox"] label[data-baseweb="checkbox"]:has(input:checked) > span:first-child::after {
+ content:"";position:absolute;left:4px;top:0px;width:4px;height:9px;
+ border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg);}
+
+.main:has(.gd-root) .stButton > button:disabled,
+.main:has(.gd-root) [data-testid="stDownloadButton"] > button:disabled {
+ background:#101b2a !important;border-color:#2b3d52 !important;opacity:1 !important;cursor:not-allowed;}
+.main:has(.gd-root) .stButton > button:disabled p,
+.main:has(.gd-root) [data-testid="stDownloadButton"] > button:disabled p {color:#91a3b8 !important;}
+.main:has(.gd-root) .stButton > button:not(:disabled):hover {
+ border-color:#8dccff !important;background:#1c4269 !important;}
+.main:has(.gd-root) button:focus-visible {outline:3px solid #f5c451 !important;outline-offset:2px;}
+.main:has(.gd-root) input::placeholder {
+ color:#a9b9cc !important;-webkit-text-fill-color:#a9b9cc !important;opacity:1 !important;}
+.main:has(.gd-root) [data-testid="stTooltipIcon"] svg,
+.main:has(.gd-root) [data-testid="tooltipHoverTarget"] svg {color:#c0cede !important;fill:none !important;stroke:#c0cede !important;}
+.main:has(.gd-root) input, .main:has(.gd-root) select {color-scheme:dark;}
+body:has(.gd-root) [data-baseweb="popover"] [role="option"][aria-selected="true"] {
+ background:#b5ddf2 !important;font-weight:700 !important;box-shadow:inset 4px 0 0 #155da3;}
+body:has(.gd-root) [data-baseweb="popover"] [role="option"][aria-selected="true"]::after {
+ content:"✓";margin-left:auto;padding-left:12px;color:#000 !important;-webkit-text-fill-color:#000 !important;}
+body:has(.gd-root) [data-baseweb="calendar"] [role="gridcell"][aria-label^="Selected"] {
+ background:#155da3 !important;border-radius:50%;font-weight:700 !important;}
+body:has(.gd-root) [data-baseweb="calendar"] [role="gridcell"][aria-label^="Selected"],
+body:has(.gd-root) [data-baseweb="calendar"] [role="gridcell"][aria-label^="Selected"] * {
+ color:#fff !important;-webkit-text-fill-color:#fff !important;}
+body:has(.gd-root) [data-baseweb="calendar"] [role="gridcell"][aria-label^="Selected"]::after {
+ background:#155da3 !important;border-color:#155da3 !important;}
+body:has(.gd-root) [data-baseweb="popover"] [data-baseweb="menu"] li:not([role="option"]),
+body:has(.gd-root) [data-baseweb="popover"] [role="listbox"] li:not([role="option"]) {
+ color:#243b53 !important;-webkit-text-fill-color:#243b53 !important;}
+.main:has(.gd-root) [data-testid="stMultiSelect"] svg[aria-label="Clear all"] path,
+.main:has(.gd-root) [data-testid="stSelectbox"] svg[aria-label="Clear value"] path {
+ fill:#c0cede !important;color:#c0cede !important;}
+body:has(.gd-root) [data-baseweb="calendar"] [role="presentation"] [alt] {
+ color:#243b53 !important;-webkit-text-fill-color:#243b53 !important;}
+.main:has(.gd-root) [data-testid="InputInstructions"],
+.main:has(.gd-root) [data-testid="InputInstructions"] * {
+ color:#b7c6d8 !important;-webkit-text-fill-color:#b7c6d8 !important;}
+.main:has(.gd-root) [data-testid="stMultiSelect"] [data-baseweb="tag"] {
+ background:#1d446d !important;border:1px solid #527fa9 !important;}
+.main:has(.gd-root) [data-testid="stMultiSelect"] [data-baseweb="tag"] svg,
+.main:has(.gd-root) [data-testid="stMultiSelect"] [data-baseweb="tag"] svg path {
+ fill:#e6edf5 !important;color:#e6edf5 !important;}
+.main:has(.gd-root) [data-testid="stMarkdownContainer"] .gd-change .gd-partial {
+ color:#fcd784 !important;-webkit-text-fill-color:#fcd784 !important;}
+.main:has(.gd-root) [data-testid="stMarkdownContainer"] .gd-sev {font-size:12px;}
+.main:has(.gd-root) [data-testid="stMarkdownContainer"] .gd-sev-Critical {
+ color:#ffb4b4 !important;-webkit-text-fill-color:#ffb4b4 !important;}
+.main:has(.gd-root) [data-testid="stMarkdownContainer"] .gd-sev-Warning {
+ color:#fcd784 !important;-webkit-text-fill-color:#fcd784 !important;}
+.main:has(.gd-root) [data-testid="stMarkdownContainer"] .gd-sev-Information {
+ color:#a9d8ff !important;-webkit-text-fill-color:#a9d8ff !important;}
+.main:has(.gd-root) [data-testid="stAlert"] [data-baseweb="notification"] {
+ background:#102a40 !important;border:1px solid #3b9eff !important;color:#e6edf5 !important;}
+.main:has(.gd-root) [data-testid="stAlert"] [data-baseweb="notification"]:has([data-testid="stNotificationContentSuccess"]) {
+ background:#102f2b !important;border-color:#3f9d78 !important;}
+.main:has(.gd-root) [data-testid="stAlert"] [data-baseweb="notification"]:has([data-testid="stNotificationContentWarning"]) {
+ background:#382e1b !important;border-color:#b89542 !important;}
+.main:has(.gd-root) [data-testid="stAlert"] [data-baseweb="notification"]:has([data-testid="stNotificationContentError"]) {
+ background:#3d2029 !important;border-color:#d76b75 !important;}
+.main:has(.gd-root) [data-testid="stAlert"] [data-testid="stMarkdownContainer"] p {
+ color:#f1f5f9 !important;-webkit-text-fill-color:#f1f5f9 !important;}
 @media(max-width:768px){
  .gd-header {padding:16px;flex-direction:column;gap:10px;}
  .gd-title {font-size:23px;}

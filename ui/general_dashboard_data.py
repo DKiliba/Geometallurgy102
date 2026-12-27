@@ -591,6 +591,16 @@ def kpi_result(ds: Dataset, config: dict, kpi: dict, start=None, end=None,
         if partial:
             text += " (partial period)"
         result["comparison"] = text
+        if ds.frequency == "Monthly":
+            result["comparison_period"] = latest_period.strftime("%b %Y")
+            result["comparison_previous"] = prev.strftime("%b %Y")
+        elif ds.frequency == "Weekly":
+            result["comparison_period"] = "Week of " + latest_period.strftime("%d %b")
+            result["comparison_previous"] = "week of " + prev.strftime("%d %b")
+        else:
+            result["comparison_period"] = latest_period.strftime("%d %b %Y")
+            result["comparison_previous"] = prev.strftime("%d %b %Y")
+        result["comparison_partial"] = partial
         if finite(latest) and finite(previous) and previous != 0:
             result["change"] = (latest - previous) / abs(previous) * 100.0
     return result

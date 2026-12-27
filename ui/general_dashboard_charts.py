@@ -642,16 +642,32 @@ def kpi_html(k: dict) -> str:
             elif direction == "Lower is better":
                 tone = "good" if k["change"] < 0 else "bad"
         arrow = "▲" if k["change"] > 0 else ("▼" if k["change"] < 0 else "■")
-        change = f'<div class="gd-change {tone}">{arrow} {abs(k["change"]):,.1f}% <span>{esc(k["comparison"])}</span></div>'
+        previous = k.get("comparison_previous")
+        current = k.get("comparison_period")
+        if previous and current:
+            partial = '<span class="gd-partial">Partial period</span>' if k.get("comparison_partial") else ""
+            change = (
+                f'<div class="gd-change {tone}" title="{esc(k["comparison"])}">'
+                f'<div class="gd-change-main"><strong>{arrow} {abs(k["change"]):,.1f}%</strong>'
+                f'<span>vs {esc(previous)}</span></div>'
+                f'<div class="gd-change-period"><span>{esc(current)}</span>{partial}</div></div>'
+            )
+        else:
+            change = f'<div class="gd-change {tone}">{arrow} {abs(k["change"]):,.1f}% <span>{esc(k["comparison"])}</span></div>'
     elif k["comparison"]:
-        change = f'<div class="gd-change neutral"><span>No comparable previous period</span></div>'
+        current = k.get("comparison_period")
+        detail = f'<div class="gd-change-period"><span>{esc(current)}</span></div>' if current else ""
+        change = f'<div class="gd-change neutral"><span>No previous-period comparison</span>{detail}</div>'
 
     target = ""
     if finite(k["target"]):
         status = k["status"]
         tone = "good" if status == "On target" else ("bad" if status in ("Below target", "Above target") else "neutral")
         attainment = f' · {k["attainment"]:,.1f}%' if finite(k["attainment"]) else ""
-        target = f'<div class="gd-target {tone}">Target {esc(fmt(k["target"], True))}{esc(attainment)} · {esc(status)}</div>'
+        target = (
+            f'<div class="gd-target {tone}"><div>Target {esc(fmt(k["target"], True))}{esc(attainment)}</div>'
+            f'<div class="gd-target-status">{esc(status)}</div></div>'
+        )
         if finite(k["attainment"]):
             width = max(0.0, min(100.0, float(k["attainment"])))
             target += f'<div class="gd-progress"><div class="{tone}" style="width:{width:.1f}%"></div></div>'
@@ -663,7 +679,7 @@ def kpi_html(k: dict) -> str:
 
 
 CARD_CSS = """
-.gd-kpis {display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:4px 0 18px;}
+.gd-kpis {display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:4px 0 18px;}
 .gd-kpi {background:linear-gradient(145deg,#132740,#0e1c2e);border:1px solid #29405b;border-top:3px solid #3b9eff;
 border-radius:12px;padding:16px 17px;min-width:0;box-shadow:0 6px 18px rgba(0,0,0,.16);}
 .gd-kpi-label {font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:#b7c6d8;font-weight:650;
@@ -671,10 +687,16 @@ overflow-wrap:anywhere;line-height:1.35;}
 .gd-kpi-value {font-size:32px;line-height:1.2;font-weight:700;color:#fff;margin:9px 0 2px;
 font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
 .gd-unit {font-size:14px;color:#b7c6d8;font-weight:500;margin-left:6px;}
-.gd-kpi-agg {font-size:11px;color:#9fb1c6;margin-bottom:8px;}
-.gd-change {font-size:12px;line-height:1.4;color:#d5e0ec;}
-.gd-change span {color:#a9b9cc;}
-.gd-target {font-size:12px;margin-top:9px;color:#d5e0ec;line-height:1.4;}
+.gd-kpi-agg {font-size:13px;color:#c0cede;margin-bottom:12px;}
+.gd-change {font-size:14px;line-height:1.45;color:#e6edf5;}
+.gd-change span {color:#c8d5e4;}
+.gd-change-main {display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 7px;}
+.gd-change-main strong {font-size:15px;font-weight:700;white-space:nowrap;color:inherit;}
+.gd-change-period {display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-top:4px;font-size:13px;}
+.gd-change .gd-partial {display:inline-block;padding:1px 7px;border:1px solid #6b5830;border-radius:999px;
+background:#382e1b;color:#fcd784;font-size:12px;line-height:1.5;white-space:nowrap;}
+.gd-target {font-size:14px;margin-top:12px;padding-top:10px;border-top:1px solid #29405b;color:#e6edf5;line-height:1.45;}
+.gd-target-status {font-size:13px;font-weight:600;margin-top:2px;}
 .gd-kpi .good {color:#4ade80;}
 .gd-kpi .bad {color:#fb8585;}
 .gd-progress {height:5px;background:#263a52;border-radius:5px;margin-top:6px;overflow:hidden;}
@@ -685,8 +707,15 @@ font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
 .gd-kpis {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
 .gd-kpi {padding:11px 10px;}
 .gd-kpi-value {font-size:23px;}
-.gd-kpi-label {font-size:10px;letter-spacing:.03em;}
-.gd-change,.gd-target {font-size:11px;}
+.gd-kpi-label {font-size:12px;letter-spacing:.03em;}
+.gd-kpi-agg {font-size:12px;margin-bottom:9px;}
+.gd-change,.gd-target {font-size:13px;}
+.gd-change-main {display:block;}
+.gd-change-main strong,.gd-change-main span {display:block;}
+.gd-change-period {font-size:12px;}
+}
+@media(max-width:350px){
+.gd-kpis {grid-template-columns:minmax(0,1fr);}
 }
 """
 
