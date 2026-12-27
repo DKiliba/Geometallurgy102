@@ -178,6 +178,8 @@ def _css():
 .main:has(.gd-root) [data-testid="element-container"]:has(.gd-chart-title-selectable) + div {
  box-sizing:border-box;background:#101f33;border-left:1px solid #29405b;border-right:1px solid #29405b;
  padding:10px 16px 10px;margin-bottom:-16px;width:100%;}
+.main:has(.gd-root) [data-testid="element-container"]:has(.gd-chart-title-selectable) + [data-testid="element-container"] > div {
+ box-sizing:border-box;width:100% !important;max-width:100% !important;}
 .main:has(.gd-root) [data-testid="element-container"]:has(.gd-chart-title-selectable) + div label {
  min-height:0;margin-bottom:2px;}
 .main:has(.gd-root) [data-testid="element-container"]:has(.gd-chart-title-selectable) + div label p {
@@ -771,7 +773,7 @@ def _chart_column_controls(ds, config, ch):
         st.multiselect(
             title, options, default=current, format_func=label, key=key,
             on_change=changed, args=(field, key), max_selections=max(limit, len(current)),
-            placeholder="Select columns", help="Choose one or more columns for this chart only.",
+            placeholder="Select columns",
         )
 
     def single(title, field, options):
