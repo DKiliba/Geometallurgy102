@@ -492,7 +492,7 @@ def _filters(ds: Dataset, config: dict):
     f = config["filters"]
     errors = []
     if ds.time is not None:
-        a, b, period_column = st.columns([1.1, 1, 1])
+        a, b, period_column = st.columns([1.7, 1, 1.25])
         period_slot = period_column.empty()
         with a:
             frequency = st.radio("Time interval", FREQUENCIES, index=FREQUENCIES.index(config["frequency"]),
@@ -637,18 +637,24 @@ def _reporting_control(ds: Dataset, config: dict):
 
     # The options change with the interval; keep the selected meaning in the dashboard configuration.
     key = _key(f"reporting_{ds.frequency}")
+
+    def changed():
+        selected = _streamlit.session_state.get(key)
+        c = _streamlit.session_state[STATE]
+        if selected == latest:
+            c["period_mode"], c["selected_period"] = "Latest period", None
+        elif selected == entire:
+            c["period_mode"], c["selected_period"] = "Entire filtered range", None
+        elif selected is not None:
+            c["period_mode"], c["selected_period"] = "Selected period", selected
+
     if key in st.session_state and st.session_state[key] != current:
         st.session_state[key] = current
-    selected = st.selectbox(
+    st.selectbox(
         "Reporting period", options, index=options.index(current), format_func=display, key=key,
+        on_change=changed,
         help="KPI cards, targets, category comparisons, and alerts use this period. Trend charts, distributions, and period statistics show the filtered date range grouped by the selected time interval.",
     )
-    if selected == latest:
-        config["period_mode"], config["selected_period"] = "Latest period", None
-    elif selected == entire:
-        config["period_mode"], config["selected_period"] = "Entire filtered range", None
-    elif not (mode == "Selected period" and selected == current):
-        config["period_mode"], config["selected_period"] = "Selected period", selected
 
 
 def _title_editor(df, config):
