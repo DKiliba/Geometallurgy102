@@ -39,6 +39,8 @@ def chart_title(ch: dict, ds: Dataset, config: dict | None = None) -> str:
     custom = ch.get("title", "").strip()
     if custom:
         base = custom
+    elif ch.get("count_category"):
+        base = f"Records by {label(ch['group'])}"
     elif not names:
         return "New chart"
     elif kind in ("Histogram", "Box"):
@@ -160,6 +162,27 @@ def _build_chart(ds: Dataset, config: dict, ch: dict, start=None, end=None):
         return None, ["Select at least one parameter for this chart."]
     agg, weight = ch["aggregation"], ch.get("weight")
     group = ch.get("group")
+    if ch.get("count_category"):
+        counts = ds.cat(group).value_counts()
+        if len(counts) > 20 and kind not in ("Donut", "Pie"):
+            notes.append(f"Showing 20 of {len(counts):,} categories.")
+            counts = counts.iloc[:20]
+        if kind in ("Donut", "Pie"):
+            if len(counts) > 12:
+                counts = pd.concat([counts.iloc[:11], pd.Series({"Other": int(counts.iloc[11:].sum())})])
+            fig = go.Figure(go.Pie(labels=counts.index.tolist(), values=counts.to_numpy(),
+                                   hole=0.62 if kind == "Donut" else 0))
+        elif kind == "Horizontal bar":
+            fig = go.Figure(go.Bar(y=counts.index.tolist(), x=counts.to_numpy(), orientation="h",
+                                   marker_color=PALETTE[0], name="Records"))
+            fig.update_yaxes(autorange="reversed", type="category", title_text=label(group))
+            fig.update_xaxes(title_text="Records")
+        else:
+            fig = go.Figure(go.Bar(x=counts.index.tolist(), y=counts.to_numpy(),
+                                   marker_color=PALETTE[0], name="Records"))
+            fig.update_xaxes(type="category", title_text=label(group))
+            fig.update_yaxes(title_text="Records")
+        return style(fig), notes
     if agg == "Weighted mean" and weight is None and (ds.time is not None or kind not in ("Scatter", "Histogram", "Box")):
         return None, ["Select a weight column for the weighted mean."]
 
@@ -683,6 +706,15 @@ def _kpi_context(k: dict) -> str:
 
 
 def kpi_html(k: dict) -> str:
+    if k.get("categorical"):
+        partial = '<span class="gd-partial">Partial period</span>' if k.get("partial") else ""
+        return (
+            f'<div class="gd-kpi"><div class="gd-kpi-label" title="{esc(k["label"])}">{esc(k["label"])}</div>'
+            f'<div class="gd-kpi-value" style="font-size:24px;overflow-wrap:anywhere" title="{esc(k["value"])}">{esc(k["value"])}</div>'
+            f'<div class="gd-kpi-agg">Most frequent category</div>'
+            f'<div class="gd-change neutral"><span>{esc(k["category_detail"])}</span></div>'
+            f'<div class="gd-change-period"><span>{esc(k["scope"])}</span>{partial}</div></div>'
+        )
     unit = f'<span class="gd-unit">{" " if k["unit"] != "%" else ""}{esc(k["unit"])}</span>' if k["unit"] else ""
     change = ""
     if finite(k["change"]):

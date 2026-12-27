@@ -11,6 +11,10 @@ import numpy as np
 import pandas as pd
 import streamlit as _streamlit
 
+from ui.general_dashboard_selection import (
+    category_summary, column_types, display_config, ensure_selection, get_selection,
+    initial_columns, update_categories,
+)
 from ui.general_dashboard_charts import (
     CARD_CSS, build_chart, chart_title, csv_bytes, esc, excel_bytes, html_report,
     kpi_html, kpi_table,
@@ -187,6 +191,16 @@ def _css():
 .gd-sev-Warning {background:#49391b;color:#fcd784;}
 .gd-sev-Information {background:#173c5c;color:#a9d8ff;}
 .gd-filter-note {font-size:12px;color:#a9b9cc;margin:2px 0 12px;overflow-wrap:anywhere;}
+.gd-column-order {display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 12px;}
+.main:has(.gd-root) [data-testid="stMarkdownContainer"] .gd-column-chip {
+ display:inline-block;background:#173450;border:1px solid #365675;border-radius:999px;
+ padding:4px 10px;color:#e6edf5;font-size:12px;overflow-wrap:anywhere;}
+.main:has(.gd-root) [data-baseweb="tab-list"] {background:#101f33 !important;gap:6px;padding:4px;border-radius:8px;}
+.main:has(.gd-root) [data-baseweb="tab"] {background:#101f33 !important;color:#e6edf5 !important;}
+.main:has(.gd-root) [data-baseweb="tab"] * {color:#e6edf5 !important;}
+.main:has(.gd-root) [data-baseweb="tab"][aria-selected="true"] {background:#155da3 !important;}
+.main:has(.gd-root) [data-baseweb="tab"][aria-selected="true"] * {color:#fff !important;}
+.main:has(.gd-root) [data-testid="stMarkdownContainer"] .gd-column-order .gd-column-chip {color:#e6edf5 !important;}
 .main:has(.gd-root) [data-testid="stMarkdownContainer"] .gd-unit,
 .main:has(.gd-root) [data-testid="stMarkdownContainer"] .gd-change span {color:#b7c6d8 !important;}
 .main:has(.gd-root) .stPlotlyChart {box-sizing:border-box !important;width:100% !important;max-width:100% !important;
@@ -523,10 +537,17 @@ def _filters(ds: Dataset, config: dict):
                 f["end"] = end_value.isoformat()
 
     active = sum(bool(v) for v in f["groups"].values()) + len(f["numeric"])
+    shown_selection = display_config(config)
+    filter_groups = list(dict.fromkeys(
+        (shown_selection["groups"] if "_custom_selection" in shown_selection else []) + config["groups"]
+    ))
+    filter_params = list(dict.fromkeys(
+        (shown_selection["parameters"] if "_custom_selection" in shown_selection else []) + config["parameters"]
+    ))
     with st.expander(f"Group and parameter filters ({active} active)" if active else "Group and parameter filters",
                      expanded=bool(active)):
-        if config["groups"]:
-            groups = config["groups"]
+        if filter_groups:
+            groups = filter_groups
             # Render in rows to keep filters compact.
             for i in range(0, len(groups), 3):
                 cols = st.columns(min(3, len(groups) - i))
@@ -556,7 +577,7 @@ def _filters(ds: Dataset, config: dict):
             rid = r["id"]
             c1, c2, c3, c4 = st.columns([2, 1, 1, 0.8])
             with c1:
-                _select("Filter parameter", config["parameters"], r, "parameter", f"nf_p_{rid}")
+                _select("Filter parameter", filter_params, r, "parameter", f"nf_p_{rid}")
             with c2:
                 minimum = st.text_input("Minimum", value="" if r.get("min") is None else str(r["min"]),
                                         key=_key(f"nf_min_{rid}"), placeholder="No minimum")
@@ -582,8 +603,8 @@ def _filters(ds: Dataset, config: dict):
         b1, b2, _ = st.columns([1, 1, 2])
         with b1:
             if st.button("Add parameter filter", key=_key("add_nf"),
-                         disabled=not config["parameters"] or len(f["numeric"]) >= 10):
-                f["numeric"].append({"id": next_id(config), "parameter": config["parameters"][0],
+                         disabled=not filter_params or len(f["numeric"]) >= 10):
+                f["numeric"].append({"id": next_id(config), "parameter": filter_params[0],
                                      "min": None, "max": None})
                 st.rerun()
         with b2:
@@ -778,6 +799,324 @@ def _chart_grid(ds, config, start, end):
     flush()
 
 
+def _selection_widget(title, options, current, key, callback, types, max_selections=None, help=None):
+    current = [c for c in current if c in options]
+    if key in st.session_state and list(st.session_state[key]) != current:
+        st.session_state[key] = list(current)
+
+    def display(c):
+        kind = "Numeric" if types.get(c) == "numeric" else "Category"
+        return f"{label(c)} · {kind}"
+
+    kwargs = {}
+    if max_selections is not None:
+        kwargs["max_selections"] = max_selections
+    st.multiselect(title, options, default=current, format_func=display, key=key,
+                   on_change=callback, args=(key,), help=help,
+                   placeholder="Search and select columns", **kwargs)
+
+
+def _order_controls(config, field, columns, types):
+    if not columns:
+        st.caption("No columns selected.")
+        return
+    chips = "".join(
+        f'<span class="gd-column-chip">{i + 1}. {esc(label(c))}</span>'
+        for i, c in enumerate(columns[:40])
+    )
+    if len(columns) > 40:
+        chips += f'<span class="gd-column-chip">+{len(columns) - 40} more</span>'
+    st.markdown(f'<div class="gd-column-order">{chips}</div>', unsafe_allow_html=True)
+
+    state_key = _key(f"arrange_{field}")
+    if state_key in st.session_state and st.session_state[state_key] not in columns:
+        st.session_state[state_key] = columns[0]
+    c = st.selectbox("Column to arrange", columns, format_func=label, key=state_key)
+    index = columns.index(c)
+
+    def move(action):
+        cfg = _streamlit.session_state[STATE]
+        s = ensure_selection(cfg)
+        if field == "columns" and s["mode"] != "Custom":
+            s["mode"] = "Custom"
+            s["columns"] = list(columns)
+        values = list(s[field] or [])
+        if c not in values:
+            return
+        i = values.index(c)
+        if action == "remove":
+            values.pop(i)
+        else:
+            j = {"top": 0, "up": max(0, i - 1), "down": min(len(values) - 1, i + 1),
+                 "bottom": len(values) - 1}[action]
+            values.insert(j, values.pop(i))
+        s[field] = values
+        update_categories(cfg, types)
+        st_key = state_key
+        if action == "remove" and values:
+            _streamlit.session_state[st_key] = values[min(i, len(values) - 1)]
+
+    buttons = [
+        ("Move to top", "top", index == 0),
+        ("Move up", "up", index == 0),
+        ("Move down", "down", index == len(columns) - 1),
+        ("Move to bottom", "bottom", index == len(columns) - 1),
+        ("Remove column", "remove", False),
+    ]
+    cols = st.columns(len(buttons))
+    for slot, (text, action, disabled) in zip(cols, buttons):
+        with slot:
+            st.button(text, key=_key(f"arrange_{field}_{action}"), disabled=disabled,
+                      on_click=move, args=(action,), use_container_width=True)
+
+
+def _parameter_selector(df, info, config):
+    types = column_types(df, info, config)
+    options = list(types)
+    s = get_selection(config)
+    custom = s["mode"] == "Custom"
+    current = [c for c in (s["columns"] if custom else initial_columns(config)) if c in types]
+
+    def changed(key):
+        cfg = _streamlit.session_state[STATE]
+        sel = ensure_selection(cfg)
+        previous = list(sel["columns"] if sel["mode"] == "Custom" else current)
+        chosen = list(_streamlit.session_state[key])
+        sel["columns"] = [c for c in previous if c in chosen] + [c for c in chosen if c not in previous]
+        sel["mode"] = "Custom"
+        update_categories(cfg, types)
+
+    def set_all(values):
+        cfg = _streamlit.session_state[STATE]
+        sel = ensure_selection(cfg)
+        previous = list(sel["columns"] if sel["mode"] == "Custom" else current)
+        sel["columns"] = ([c for c in previous if c in values] + [c for c in values if c not in previous])[:400]
+        sel["mode"] = "Custom"
+        update_categories(cfg, types)
+
+    def restore():
+        cfg = _streamlit.session_state[STATE]
+        cfg.pop("selection", None)
+
+    with st.container():
+        _selection_widget(
+            "Dashboard columns and parameters", options, current, _key("selection_main"), changed, types,
+            max_selections=400,
+            help="Search for numeric or categorical columns. Adding or removing a column updates the whole dashboard. "
+                 "The date column remains the time axis.",
+        )
+        mode = "Custom selection" if custom else "Automatic selection"
+        independent = []
+        if s.get("kpis") is not None:
+            independent.append("KPI cards")
+        if s.get("charts"):
+            independent.append(f"{len(s['charts'])} chart{'s' if len(s['charts']) != 1 else ''}")
+        note = f"{mode} · {len(current):,} of {len(options):,} columns selected"
+        if independent:
+            note += " · Separate choices for " + " and ".join(independent)
+        st.markdown(f'<div class="gd-filter-note">{esc(note)}</div>', unsafe_allow_html=True)
+
+        with st.expander("Reorder columns and customize KPI cards and charts", expanded=False):
+            tab_order, tab_kpi, tab_chart = st.tabs(["Dashboard columns", "KPI cards", "Individual charts"])
+            with tab_order:
+                st.caption("The dashboard displays columns in this order. Numeric columns are aggregated; categorical columns show their most frequent values and record counts.")
+                b1, b2, b3 = st.columns(3)
+                with b1:
+                    st.button("Select all numeric columns", key=_key("select_numeric"),
+                              on_click=set_all, args=([c for c in options if types[c] == "numeric"],),
+                              use_container_width=True)
+                with b2:
+                    st.button("Select all columns", key=_key("select_all"), on_click=set_all,
+                              args=(options,), use_container_width=True)
+                with b3:
+                    st.button("Clear selection", key=_key("select_none"), on_click=set_all,
+                              args=([],), use_container_width=True)
+                _order_controls(config, "columns", current, types)
+                if custom and len(current) > MAX_KPIS:
+                    st.caption(f"The overview shows up to {MAX_KPIS} KPI cards and {MAX_CHARTS} charts, giving priority to the first columns while reserving space for categories. Move a column up to include it. Statistics and exports include every selected column.")
+
+            with tab_kpi:
+                separate = s.get("kpis") is not None
+
+                def toggle_kpis():
+                    cfg = _streamlit.session_state[STATE]
+                    sel = ensure_selection(cfg)
+                    if _streamlit.session_state[_key("selection_kpi_separate")]:
+                        shown = display_config(cfg)["kpis"]
+                        sel["kpis"] = list(dict.fromkeys(k["parameter"] for k in shown if k["parameter"] in types))[:MAX_KPIS]
+                    else:
+                        sel["kpis"] = None
+                    update_categories(cfg, types)
+
+                toggle_key = _key("selection_kpi_separate")
+                if toggle_key in st.session_state and st.session_state[toggle_key] != separate:
+                    st.session_state[toggle_key] = separate
+                st.checkbox("Choose separate columns for KPI cards", value=separate, key=toggle_key,
+                            on_change=toggle_kpis)
+                if separate:
+                    def kpi_changed(key):
+                        cfg = _streamlit.session_state[STATE]
+                        sel = ensure_selection(cfg)
+                        previous = list(sel.get("kpis") or [])
+                        chosen = list(_streamlit.session_state[key])
+                        sel["kpis"] = [c for c in previous if c in chosen] + [c for c in chosen if c not in previous]
+                        update_categories(cfg, types)
+
+                    _selection_widget("KPI card columns", options, s["kpis"], _key("selection_kpis"),
+                                      kpi_changed, types, max_selections=MAX_KPIS)
+                    _order_controls(config, "kpis", list(s["kpis"]), types)
+                else:
+                    st.caption("KPI cards follow the dashboard selection. Enable this option to show different columns or a different order in the KPI cards.")
+
+            with tab_chart:
+                _chart_selection_controls(config, types)
+
+        active = custom or s.get("kpis") is not None or bool(s.get("charts"))
+        if active:
+            st.button("Restore automatic selection", key=_key("restore_selection"), on_click=restore,
+                      help="Restore the automatic columns, KPI cards, and charts. Your time interval, filters, alert rules, and title are kept.")
+
+
+def _chart_selection_controls(config, types):
+    shown = display_config(config)
+    charts = shown["charts"]
+    if shown is config:
+        charts = [dict(ch, selection_key=f"chart:{ch['id']}") for ch in charts]
+    s = get_selection(config)
+
+    def add_chart():
+        cfg = _streamlit.session_state[STATE]
+        sel = ensure_selection(cfg)
+        extras = [k for k in sel["charts"] if k.startswith("extra:")]
+        if len(extras) >= 4:
+            return
+        n = 1
+        while f"extra:{n}" in sel["charts"]:
+            n += 1
+        key = f"extra:{n}"
+        first = [c for c in (sel["columns"] if sel["mode"] == "Custom" else initial_columns(cfg)) if c in types][:1]
+        if not first and types:
+            first = list(types)[:1]
+        sel["charts"][key] = {"columns": first}
+        update_categories(cfg, types)
+        _streamlit.session_state[_key("selection_chart")] = key
+
+    extra_count = sum(1 for k in s.get("charts", {}) if k.startswith("extra:"))
+    st.button("Add a chart with separate columns", key=_key("selection_add_chart"),
+              on_click=add_chart, disabled=extra_count >= 4 or not types)
+
+    if not charts:
+        st.caption("Select dashboard columns or add a chart.")
+        return
+
+    lookup = {ch["selection_key"]: ch for ch in charts}
+    keys = list(lookup)
+
+    def describe(key):
+        ch = lookup[key]
+        if ch.get("count_category"):
+            name = f"Records by {label(ch['group'])}"
+        else:
+            name = ", ".join(label(p) for p in ch["parameters"][:3]) or "No columns"
+        suffix = " · separate columns" if key in s.get("charts", {}) and s["charts"][key].get("columns") is not None else ""
+        return f"{keys.index(key) + 1}. {name} ({ch['type']}){suffix}"
+
+    picker = _key("selection_chart")
+    if picker in st.session_state and st.session_state[picker] not in keys:
+        st.session_state[picker] = keys[0]
+    key = st.selectbox("Chart to customize", keys, format_func=describe, key=picker)
+    ch = lookup[key]
+    override = s.get("charts", {}).get(key, {})
+    extra = key.startswith("extra:")
+    separate = override.get("columns") is not None
+    token = hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
+
+    def chart_override(cfg):
+        return ensure_selection(cfg)["charts"].setdefault(key, {})
+
+    def toggle():
+        cfg = _streamlit.session_state[STATE]
+        sel = ensure_selection(cfg)
+        if _streamlit.session_state[_key(f"selection_chart_separate_{token}")]:
+            cols = list(ch["parameters"])
+            if ch.get("type") == "Scatter" and ch.get("x"):
+                cols = [ch["x"]] + cols
+            if ch.get("group") and ch["group"] in types and types[ch["group"]] == "category" and not ch.get("count_category"):
+                cols.append(ch["group"])
+            o = chart_override(cfg)
+            o["columns"] = [c for c in dict.fromkeys(cols) if c in types][:12]
+        else:
+            sel["charts"].pop(key, None)
+        update_categories(cfg, types)
+
+    if not extra:
+        tk = _key(f"selection_chart_separate_{token}")
+        if tk in st.session_state and st.session_state[tk] != separate:
+            st.session_state[tk] = separate
+        st.checkbox("Choose separate columns for this chart", value=separate, key=tk, on_change=toggle)
+
+    if separate:
+        def columns_changed(widget):
+            cfg = _streamlit.session_state[STATE]
+            chart_override(cfg)["columns"] = list(_streamlit.session_state[widget])
+            chart_override(cfg).pop("group", None)
+            chart_override(cfg).pop("clear_group", None)
+            update_categories(cfg, types)
+
+        _selection_widget("Columns for this chart", list(types), override["columns"],
+                          _key(f"selection_chart_cols_{token}"), columns_changed, types, max_selections=12)
+
+        category_only = bool(override["columns"]) and all(types.get(c) == "category" for c in override["columns"])
+        kind_options = ["Horizontal bar", "Bar", "Donut", "Pie"] if category_only else list(CHART_TYPES)
+
+        def set_type():
+            cfg = _streamlit.session_state[STATE]
+            chart_override(cfg)["type"] = _streamlit.session_state[_key(f"selection_chart_type_{token}")]
+
+        c1, c2 = st.columns(2)
+        with c1:
+            current_type = ch["type"] if ch["type"] in kind_options else kind_options[0]
+            type_key = _key(f"selection_chart_type_{token}")
+            if type_key in st.session_state and st.session_state[type_key] != current_type:
+                st.session_state[type_key] = current_type
+            st.selectbox("Chart type for this chart", kind_options, index=kind_options.index(current_type),
+                         key=type_key, on_change=set_type)
+        with c2:
+            group_options = [None] + list(types)
+            group_key = _key(f"selection_chart_group_{token}")
+            current_group = ch.get("group") if ch.get("group") in types else None
+            if group_key in st.session_state and st.session_state[group_key] != current_group:
+                st.session_state[group_key] = current_group
+
+            def set_group():
+                cfg = _streamlit.session_state[STATE]
+                o = chart_override(cfg)
+                g = _streamlit.session_state[group_key]
+                if g is None:
+                    o.pop("group", None)
+                    o["clear_group"] = True
+                    o["axis"] = "Time" if cfg.get("date") else "Category"
+                else:
+                    o["group"] = g
+                    o.pop("clear_group", None)
+                    o["axis"] = "Category"
+                update_categories(cfg, types)
+
+            st.selectbox("Compare by category", group_options, index=group_options.index(current_group),
+                         format_func=lambda c: "No grouping" if c is None else label(c),
+                         key=group_key, on_change=set_group)
+        st.caption("Select a categorical column together with numeric columns to compare those measurements across its categories. A chart containing only categorical columns counts records.")
+
+        if extra:
+            def remove():
+                cfg = _streamlit.session_state[STATE]
+                ensure_selection(cfg)["charts"].pop(key, None)
+                update_categories(cfg, types)
+            st.button("Remove this additional chart", key=_key(f"selection_remove_chart_{token}"), on_click=remove)
+    else:
+        st.caption("This chart follows the dashboard selection. Enable this option to choose different columns for this chart only.")
+
+
 def _scope_label(ds, config):
     if ds.time is None:
         return "All filtered records"
@@ -810,8 +1149,12 @@ def _overview(ds, config, kpis, alerts, start, end):
     _chart_grid(ds, config, start, end)
 
     _section("Threshold alerts", f"{label_scope} · {len(alerts):,} triggered" if config["alerts"] else "No rules defined")
+    _hidden_alert_note(config)
     if not config["alerts"]:
-        _empty("No alert rules defined", "Add upper or lower limits under Configure → Alert rules.")
+        if config.get("_hidden_alerts"):
+            _empty("No alert rules for the selected columns", "Select a column with an alert rule, or add a rule under Configure → Alert rules.")
+        else:
+            _empty("No alert rules defined", "Add upper or lower limits under Configure → Alert rules.")
     elif not any(a.get("enabled", True) for a in config["alerts"]):
         _empty("All alert rules are disabled", "Enable a rule under Configure → Alert rules to check for threshold breaches.")
     elif alerts.empty:
@@ -824,11 +1167,18 @@ def _overview(ds, config, kpis, alerts, start, end):
 
 def _breakdown_state(config):
     state = st.session_state.setdefault("gd_breakdown", {})
+    signature = json.dumps(config.get("_custom_selection")) if "_custom_selection" in config else None
+    if state.get("_selection") != signature:
+        state.clear()
+        state["_selection"] = signature
     if config["groups"] and state.get("group") not in config["groups"]:
         state["group"] = config["groups"][0]
     state["parameters"] = [p for p in state.get("parameters", []) if p in config["parameters"]]
     if not state["parameters"]:
-        state["parameters"] = [k["parameter"] for k in config["kpis"][:4]] or config["parameters"][:4]
+        if "_custom_selection" in config:
+            state["parameters"] = config["parameters"][:12]
+        else:
+            state["parameters"] = [k["parameter"] for k in config["kpis"][:4]] or config["parameters"][:4]
     state.setdefault("aggregation", "Automatic")
     return state
 
@@ -836,27 +1186,36 @@ def _breakdown_state(config):
 def _breakdown(ds, config, start, end):
     scope, _, _, _ = reporting_scope(ds, config, start, end)
     label_scope = _scope_label(ds, config)
-    if config["groups"] and config["parameters"]:
+    custom = "_custom_selection" in config
+    if config["groups"] and (config["parameters"] or custom):
         _section("Group comparison", label_scope)
         c1, c2, c3 = st.columns([1, 2, 1])
         state = _breakdown_state(config)
+        suffix = "_" + hashlib.sha1(json.dumps(config["_custom_selection"]).encode()).hexdigest()[:10] if custom else ""
         with c1:
-            group = _select("Group by", config["groups"], state, "group", "bd_group")
+            group = _select("Group by", config["groups"], state, "group", "bd_group" + suffix)
         with c2:
-            params = _multi("Parameters", config["parameters"], state, "parameters", "bd_params", max_selections=12)
+            params = _multi("Parameters", config["parameters"], state, "parameters", "bd_params" + suffix, max_selections=12)
         with c3:
             agg_choice = _select("Aggregation", ["Automatic"] + [a for a in AGGREGATIONS if a != "Weighted mean"],
                                  state, "aggregation", "bd_agg")
         _table(breakdown_table(scope, config, group, params, agg_choice), limit=100)
+    elif custom:
+        _empty("No categorical columns selected",
+               "Add a categorical column to Dashboard columns and parameters to compare groups.")
     else:
         _empty("No grouping columns mapped",
                "Map grouping columns under Configure → Columns and layout to compare categories such as regions, departments, or products.")
 
-    if ds.time is not None:
-        _section(f"{ds.frequency} statistics", "Statistics of the aggregated periods across the filtered date range")
-    else:
-        _section("Statistics", "Statistics of all filtered records")
-    _table(statistics_table(ds, config), limit=100)
+    if not custom or config["parameters"]:
+        if ds.time is not None:
+            _section(f"{ds.frequency} statistics", "Statistics of the aggregated periods across the filtered date range")
+        else:
+            _section("Statistics", "Statistics of all filtered records")
+        _table(statistics_table(ds, config), limit=100)
+    if custom and config["groups"]:
+        _section("Category summary", label_scope)
+        _table(category_summary(ds, config), limit=100)
 
     _section("Aggregated data", f"{ds.frequency} summary across the filtered date range"
              if ds.time is not None else "Summary of filtered records")
@@ -868,9 +1227,17 @@ def _breakdown(ds, config, start, end):
         st.caption(f"Showing the first 100 of {len(records):,} filtered records.")
 
 
+def _hidden_alert_note(config):
+    hidden = config.get("_hidden_alerts", 0)
+    if hidden:
+        st.caption(f"{hidden} alert rule{'s are' if hidden != 1 else ' is'} hidden because {'their parameters are' if hidden != 1 else 'its parameter is'} not selected. "
+                   "The rules are saved and will reappear when those parameters are selected again.")
+
+
 def _alerts_view(config, alerts, ds=None):
     label_scope = _scope_label(ds, config) if ds is not None else "Filtered uploaded data"
     _section("Threshold alerts", label_scope)
+    _hidden_alert_note(config)
     if not config["alerts"]:
         _empty("No alert rules defined", "Add upper or lower limits under Configure → Alert rules.")
         if st.button("Define alert rules", key=_key("define_alerts")):
@@ -1149,6 +1516,9 @@ def _configure_charts(config):
 
 def _configure_targets(ds, config):
     params = config["parameters"]
+    shown = display_config(config)
+    if "_custom_selection" in shown:
+        params = list(dict.fromkeys(shown["parameters"] + config["parameters"]))
     st.caption("Targets are defined by you or read from your uploaded data. Each parameter can have one target, shared by its KPI cards and charts.")
     available = [p for p in params if p not in {t["parameter"] for t in config["targets"]}]
     if st.button("Add target", key=_key("add_target"), disabled=not available or len(config["targets"]) >= MAX_RULES):
@@ -1203,9 +1573,34 @@ def _configure_targets(ds, config):
 
 
 def _configure_alerts(ds, config):
+    shown = display_config(config)
+    if "_custom_selection" not in shown:
+        _configure_alert_rules(ds, config)
+        return
+
+    _hidden_alert_note(shown)
+    original_alerts = list(config["alerts"])
+    visible = list(shown["alerts"])
+    hidden = [a for a in original_alerts if not any(a is v for v in visible)]
+    original_params, original_groups, original_kpis = config["parameters"], config["groups"], config["kpis"]
+    config["alerts"] = visible
+    config["parameters"] = list(shown["parameters"])
+    config["groups"] = list(dict.fromkeys(shown["groups"] + original_groups))
+    config["kpis"] = [k for k in shown["kpis"] if not k.get("categorical")]
+    try:
+        _configure_alert_rules(ds, config, hidden_count=len(hidden))
+    finally:
+        remaining = list(config["alerts"]) + hidden
+        ordered = [a for a in original_alerts if any(a is r for r in remaining)]
+        ordered.extend(a for a in remaining if not any(a is o for o in ordered))
+        config["alerts"] = ordered
+        config["parameters"], config["groups"], config["kpis"] = original_params, original_groups, original_kpis
+
+
+def _configure_alert_rules(ds, config, hidden_count=0):
     params = config["parameters"]
     st.caption("Alerts flag uploaded records or aggregated periods that cross limits you define. They do not send external notifications.")
-    if st.button("Add alert rule", key=_key("add_alert"), disabled=not params or len(config["alerts"]) >= MAX_RULES):
+    if st.button("Add alert rule", key=_key("add_alert"), disabled=not params or len(config["alerts"]) + hidden_count >= MAX_RULES):
         p = config["kpis"][0]["parameter"] if config["kpis"] else params[0]
         agg = _parameter_aggregation(config, p)
         weight = _parameter_weight(config, p)
@@ -1310,6 +1705,10 @@ def _configure(df, info, ds, config):
     section = st.radio("Configuration section", sections, index=sections.index(current),
                        horizontal=True, key=_key("config_view"))
     st.session_state["gd_config_view"] = section
+    if section in ("KPI cards", "Charts") and display_config(config) is not config:
+        st.info("Your dashboard column selection controls the displayed KPI cards and charts. "
+                "Use Dashboard columns and parameters above to change what is displayed. "
+                "The settings below are kept for the automatic layout; existing KPI labels, aggregations, and units also apply to selected columns.")
     if section == "Columns and layout":
         _configure_mapping(df, info, config)
     elif section == "KPI cards":
@@ -1326,6 +1725,9 @@ def _configure(df, info, ds, config):
 
 def _metadata(config, ds, full, start, end):
     scope, scope_start, scope_end, chosen = reporting_scope(ds, config, start, end)
+    selected = []
+    if "_custom_selection" in config:
+        selected = [("Selected columns", ", ".join(label(c) for c in config["_custom_selection"]) or "None")]
     return [
         ("Dashboard title", config["title"]),
         ("Dataset", str(st.session_state.get("uploaded_filename") or "Uploaded dataset")),
@@ -1337,7 +1739,7 @@ def _metadata(config, ds, full, start, end):
         ("Trends, distributions, and statistics",
          f"{ds.frequency} periods across the filtered date range" if ds.time is not None else "Filtered records"),
         ("Source", "Uploaded data; not a live feed"),
-    ]
+    ] + selected
 
 
 def _export_breakdown(ds, config, start, end):
@@ -1391,6 +1793,8 @@ def _export(ds, full, config, kpis, alerts, start, end):
                     if breakdown is not None:
                         extra[f"Group comparison — {_scope_label(ds, config)}"] = breakdown
                     extra["Statistics"] = statistics_table(ds, config)
+                    if "_custom_selection" in config and config["groups"]:
+                        extra["Category summary"] = category_summary(ds, config)
                     extra["Alert rule results"] = alert_rule_summary(scope, config)
                     data = html_report(config["title"], metadata, kpis, charts, alerts,
                                        summary_table(ds, config, start, end), extra_tables=extra)
@@ -1409,6 +1813,12 @@ def _export(ds, full, config, kpis, alerts, start, end):
                         "Alert rules": alert_rule_summary(scope, config),
                         "Filtered data": source_records(scope, config),
                     })
+                    if "_custom_selection" in config and config["groups"]:
+                        sheets["Category summary"] = category_summary(ds, config)
+                        scope_records, _, _, _ = reporting_scope(ds, config, start, end)
+                        for i, g in enumerate(config["groups"][1:4], start=2):
+                            sheets[f"Group comparison {i}"] = breakdown_table(
+                                scope_records, config, g, config["parameters"][:12])
                     data = excel_bytes(sheets)
                     name = f"danalytica-dashboard{suffix}.xlsx"
                     mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -1417,7 +1827,10 @@ def _export(ds, full, config, kpis, alerts, start, end):
                 elif kind == "Aggregated data (CSV)":
                     data, name, mime = csv_bytes(summary_table(ds, config, start, end)), f"danalytica-aggregated-data{suffix}.csv", "text/csv"
                 elif kind == "Statistics (CSV)":
-                    data, name, mime = csv_bytes(statistics_table(ds, config)), f"danalytica-statistics{suffix}.csv", "text/csv"
+                    stats = statistics_table(ds, config)
+                    if "_custom_selection" in config and not config["parameters"] and config["groups"]:
+                        stats = category_summary(ds, config)
+                    data, name, mime = csv_bytes(stats), f"danalytica-statistics{suffix}.csv", "text/csv"
                 else:
                     data, name, mime = csv_bytes(alerts), f"danalytica-alerts{suffix}.csv", "text/csv"
             saved = {"signature": signature, "kind": kind, "data": data, "name": name, "mime": mime}
@@ -1483,6 +1896,9 @@ def render_general_dashboard():
     _header(config["title"],
             f"{filename}  ·  {len(df):,} records  ·  {column_count:,} columns", "Uploaded data")
     _title_editor(df, config)
+    if config.get("selection"):
+        update_categories(config, column_types(df, info, config))
+    _parameter_selector(df, info, config)
 
     if not info["numbers"]:
         _empty("No columns found", "Upload a dataset containing at least one column.")
@@ -1521,10 +1937,10 @@ def render_general_dashboard():
         return
 
     # Incomplete targets can exist while the user is editing a new target.
-    effective = config
-    if any(t["source"] == "Data column" and not t.get("column") for t in config["targets"]):
-        effective = dict(config)
-        effective["targets"] = [t for t in config["targets"] if not (t["source"] == "Data column" and not t.get("column"))]
+    effective = display_config(config)
+    if any(t["source"] == "Data column" and not t.get("column") for t in effective["targets"]):
+        effective = dict(effective)
+        effective["targets"] = [t for t in effective["targets"] if not (t["source"] == "Data column" and not t.get("column"))]
         st.warning("A target has no target column selected. Complete it under Configure → Targets.")
 
     try:
@@ -1552,7 +1968,11 @@ def render_general_dashboard():
             st.rerun()
         return
 
-    if not config["parameters"]:
+    if "_custom_selection" in effective:
+        if not effective["_custom_selection"] and not effective["kpis"] and not effective["charts"]:
+            _empty("No columns selected", "Select columns and parameters above, or restore the automatic selection.")
+            return
+    elif not config["parameters"] and effective is config:
         _empty("No parameters mapped", "Select numeric parameters under Configure → Columns and layout.")
         return
 
