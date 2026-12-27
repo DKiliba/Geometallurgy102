@@ -1,0 +1,1249 @@
+"""Configurable executive dashboard for uploaded operational data."""
+
+from __future__ import annotations
+
+import copy
+import datetime as dt
+import hashlib
+import json
+
+import numpy as np
+import pandas as pd
+import streamlit as _streamlit
+
+from ui.general_dashboard_charts import (
+    CARD_CSS, build_chart, chart_title, csv_bytes, esc, excel_bytes, html_report,
+    kpi_html, kpi_table,
+)
+from ui.general_dashboard_data import (
+    AGGREGATIONS, ALERT_BASES, CHART_TYPES, DATE_FORMATS, DIRECTIONS, FREQUENCIES,
+    MAX_CHARTS, MAX_KPIS, MAX_RULES, OPERATORS, RANGE_OPTIONS, SEVERITIES,
+    TARGET_BASES, TARGET_SOURCES, TRENDS, Dataset, aggregate_groups, apply_filters,
+    default_aggregation, default_config, evaluate_alerts, finite, fmt, inspect_columns,
+    kpi_result, label, make_chart, make_kpi, next_id, normalize, reconcile_config,
+    summary_table, validate_config,
+)
+
+class _StableWidgets:
+    """Keep widget defaults stable because Streamlit includes defaults in widget IDs."""
+
+    defaults = {
+        "selectbox": "index", "radio": "index", "multiselect": "default",
+        "text_input": "value", "checkbox": "value", "number_input": "value",
+        "date_input": "value",
+    }
+
+    def __getattr__(self, name):
+        attr = getattr(_streamlit, name)
+        field = self.defaults.get(name)
+        if field is None:
+            return attr
+
+        def call(*args, **kwargs):
+            key = kwargs.get("key")
+            if not key or field not in kwargs:
+                return attr(*args, **kwargs)
+            saved = _streamlit.session_state.setdefault("gd_widget_defaults", {})
+            options = args[1] if len(args) > 1 else kwargs.get("options")
+            signature = repr(list(options)) if options is not None else None
+            exists = key in _streamlit.session_state
+            previous = saved.get(key)
+            if exists and previous is not None and previous[0] == signature:
+                kwargs[field] = copy.deepcopy(previous[1])
+            else:
+                saved[key] = (signature, copy.deepcopy(kwargs[field]))
+            return attr(*args, **kwargs)
+
+        return call
+
+
+st = _StableWidgets()
+
+STATE = "gd_config"
+VIEWS = ["Overview", "Breakdown & data", "Alerts", "Configure", "Export"]
+
+
+def _key(name: str) -> str:
+    return f"gd_{st.session_state.get('gd_revision', 0)}_{name}"
+
+
+def _bump():
+    st.session_state["gd_revision"] = st.session_state.get("gd_revision", 0) + 1
+    st.session_state.pop("gd_widget_defaults", None)
+
+
+def _replace(config: dict):
+    st.session_state[STATE] = config
+    _bump()
+
+
+def _select(title, options, obj, field, key, optional=False, none_label="None", help=None, format_func=None):
+    options = list(options)
+    if optional:
+        options = [None] + [o for o in options if o is not None]
+    current = obj.get(field)
+    if current not in options:
+        if optional and current is not None:
+            # Preserve an existing mapping even if it is no longer in the preferred list.
+            options.append(current)
+        else:
+            current = options[0] if options else None
+    if not options:
+        return None
+
+    def display(v):
+        if v is None:
+            return none_label
+        return format_func(v) if format_func else label(v)
+
+    value = st.selectbox(title, options, index=options.index(current), key=_key(key),
+                         format_func=display, help=help)
+    obj[field] = value
+    return value
+
+
+def _multi(title, options, obj, field, key, max_selections=None, help=None):
+    options = list(options)
+    current = [v for v in (obj.get(field) or [])]
+    for v in current:
+        if v not in options:
+            options.append(v)
+    value = st.multiselect(title, options, default=current, key=_key(key),
+                           format_func=label, max_selections=max_selections, help=help)
+    obj[field] = list(value)
+    return list(value)
+
+
+def _text(title, obj, field, key, max_chars=120, placeholder=None):
+    value = st.text_input(title, value=obj.get(field) or "", key=_key(key),
+                          max_chars=max_chars, placeholder=placeholder)
+    obj[field] = value
+    return value
+
+
+def _check(title, obj, field, key, help=None):
+    value = st.checkbox(title, value=bool(obj.get(field, False)), key=_key(key), help=help)
+    obj[field] = bool(value)
+    return value
+
+
+def _number(title, obj, field, key, help=None):
+    current = obj.get(field)
+    value = st.number_input(title, value=float(current) if finite(current) else 0.0,
+                            key=_key(key), format="%.4f", help=help)
+    obj[field] = float(value)
+    return value
+
+
+def _css():
+    st.markdown(
+        """
+<style>
+.stApp:has(.gd-root), [data-testid="stAppViewContainer"]:has(.gd-root),
+.main:has(.gd-root), .main .block-container:has(.gd-root) {
+ background: #081321 !important; color: #e6edf5 !important;
+}
+.main .block-container:has(.gd-root) {max-width: 1560px !important; padding-top: 1.4rem !important;}
+.main:has(.gd-root) .da-app-header {display:none;}
+.main:has(.gd-root) h1, .main:has(.gd-root) h2, .main:has(.gd-root) h3,
+.main:has(.gd-root) h4, .main:has(.gd-root) label, .main:has(.gd-root) p,
+.main:has(.gd-root) [data-testid="stMarkdownContainer"],
+.main:has(.gd-root) [data-testid="stMarkdownContainer"] p,
+.main:has(.gd-root) [data-testid="stMarkdownContainer"] li,
+.main:has(.gd-root) [data-testid="stWidgetLabel"],
+.main:has(.gd-root) [data-testid="stWidgetLabel"] *,
+.main:has(.gd-root) [data-testid="stCaptionContainer"],
+.main:has(.gd-root) [data-testid="stCaptionContainer"] p {color:#e6edf5 !important;}
+.main:has(.gd-root) [data-testid="stCaptionContainer"] p {color:#a9b9cc !important;}
+.gd-header {display:flex;justify-content:space-between;align-items:flex-start;gap:20px;
+ background:linear-gradient(115deg,#112b47 0%,#0d1e33 62%,#0b192b 100%);
+ border:1px solid #29435f;border-radius:14px;padding:22px 24px;margin-bottom:16px;}
+.gd-brand {font-size:11px;letter-spacing:.16em;font-weight:700;color:#6cb8ff;margin-bottom:7px;}
+.gd-title {font-size:29px;line-height:1.15;font-weight:700;color:#fff;letter-spacing:-.02em;overflow-wrap:anywhere;}
+.gd-subtitle {font-size:13px;color:#b7c6d8;margin-top:8px;overflow-wrap:anywhere;}
+.gd-badge {flex:0 0 auto;border:1px solid #365675;background:#10243a;border-radius:999px;
+ padding:7px 12px;color:#cfe4f7;font-size:12px;white-space:nowrap;}
+.gd-section {display:flex;justify-content:space-between;align-items:baseline;gap:12px;
+ margin:18px 0 10px;border-bottom:1px solid #22364d;padding-bottom:8px;}
+.gd-section-title {font-size:17px;font-weight:650;color:#f1f5f9;}
+.gd-section-note {font-size:12px;color:#a9b9cc;text-align:right;}
+.gd-chart-title {background:#101f33;border:1px solid #29405b;border-bottom:0;
+ border-radius:12px 12px 0 0;padding:13px 16px 10px;color:#f1f5f9;font-size:14px;
+ font-weight:650;line-height:1.35;min-height:46px;overflow-wrap:anywhere;margin-bottom:-16px;}
+.gd-empty {background:#101f33;border:1px dashed #36516e;border-radius:12px;padding:28px;
+ color:#c4d2e2;text-align:center;line-height:1.6;margin:10px 0;}
+.gd-empty strong {display:block;color:#fff;font-size:18px;margin-bottom:6px;}
+.gd-table-wrap {overflow:auto;background:#101f33;border:1px solid #29405b;border-radius:12px;margin-bottom:12px;}
+.gd-table {width:100%;border-collapse:collapse;font-size:12px;color:#e6edf5;}
+.gd-table th {text-align:left;background:#142840;color:#b7c6d8;font-weight:600;padding:10px 12px;
+ white-space:nowrap;border-bottom:1px solid #29405b;}
+.gd-table td {padding:10px 12px;border-bottom:1px solid #22364d;color:#e6edf5;white-space:nowrap;}
+.gd-table tr:last-child td {border-bottom:0;}
+.gd-sev {display:inline-block;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:650;}
+.gd-sev-Critical {background:#4b2029;color:#ffb4b4;}
+.gd-sev-Warning {background:#49391b;color:#fcd784;}
+.gd-sev-Information {background:#173c5c;color:#a9d8ff;}
+.gd-filter-note {font-size:12px;color:#a9b9cc;margin:2px 0 12px;overflow-wrap:anywhere;}
+.main:has(.gd-root) [data-testid="stMarkdownContainer"] .gd-unit,
+.main:has(.gd-root) [data-testid="stMarkdownContainer"] .gd-change span {color:#b7c6d8 !important;}
+.main:has(.gd-root) .stPlotlyChart {box-sizing:border-box !important;width:100% !important;max-width:100% !important;
+ background:#101f33 !important;border:1px solid #29405b !important;
+ border-top:0 !important;border-radius:0 0 12px 12px !important;padding:4px 0 8px !important;
+ box-shadow:none !important;margin-bottom:8px;}
+.main:has(.gd-root) [data-testid="stSelectbox"] [data-baseweb="select"],
+.main:has(.gd-root) [data-testid="stMultiSelect"] [data-baseweb="select"],
+.main:has(.gd-root) [data-testid="stSelectbox"] [data-baseweb="select"] > div,
+.main:has(.gd-root) [data-testid="stMultiSelect"] [data-baseweb="select"] > div {
+ background:#101f33 !important;background-color:#101f33 !important;color:#e6edf5 !important;
+ border-color:#36516e !important;}
+.main:has(.gd-root) [data-testid="stSelectbox"] [data-baseweb="select"] div,
+.main:has(.gd-root) [data-testid="stMultiSelect"] [data-baseweb="select"] div {
+ background:transparent !important;background-color:transparent !important;color:#e6edf5 !important;
+ -webkit-text-fill-color:#e6edf5 !important;}
+.main:has(.gd-root) [data-testid="stSelectbox"] [data-baseweb="select"] > div,
+.main:has(.gd-root) [data-testid="stMultiSelect"] [data-baseweb="select"] > div {
+ background:#101f33 !important;background-color:#101f33 !important;}
+.main:has(.gd-root) [data-testid="stSelectbox"] span,
+.main:has(.gd-root) [data-testid="stMultiSelect"] span,
+.main:has(.gd-root) [data-testid="stSelectbox"] input,
+.main:has(.gd-root) [data-testid="stMultiSelect"] input {
+ color:#e6edf5 !important;-webkit-text-fill-color:#e6edf5 !important;}
+.main:has(.gd-root) [data-testid="stSelectbox"] svg,
+.main:has(.gd-root) [data-testid="stMultiSelect"] svg {fill:#b7c6d8 !important;color:#b7c6d8 !important;}
+.main:has(.gd-root) [data-testid="stMultiSelect"] [data-baseweb="tag"] {
+ background:#1d3c5d !important;border-color:#365c80 !important;}
+.main:has(.gd-root) input, .main:has(.gd-root) textarea {
+ background:#101f33 !important;color:#e6edf5 !important;border-color:#36516e !important;
+ -webkit-text-fill-color:#e6edf5 !important;}
+.main:has(.gd-root) [data-baseweb="input"], .main:has(.gd-root) [data-baseweb="base-input"],
+.main:has(.gd-root) [data-testid="stNumberInput"] button {
+ background:#101f33 !important;color:#e6edf5 !important;border-color:#36516e !important;}
+.main:has(.gd-root) .stButton > button,
+.main:has(.gd-root) button[data-testid="baseButton-secondary"] {
+ background:#142840 !important;color:#e6edf5 !important;border:1px solid #36516e !important;}
+.main:has(.gd-root) button[data-testid="baseButton-primary"],
+.main:has(.gd-root) button[kind="primary"] {
+ background:#1769b0 !important;color:#fff !important;border:1px solid #3b9eff !important;}
+.main:has(.gd-root) .stButton > button p,
+.main:has(.gd-root) .stButton > button span {color:#fff !important;}
+.main:has(.gd-root) div[data-testid="stExpander"] {
+ background:#0d1b2d !important;border:1px solid #29405b !important;}
+.main:has(.gd-root) .streamlit-expanderHeader,
+.main:has(.gd-root) div[data-testid="stExpander"] summary {
+ background:#101f33 !important;color:#e6edf5 !important;border-color:#29405b !important;}
+.main:has(.gd-root) div[data-testid="stExpander"] summary * {color:#e6edf5 !important;}
+.main:has(.gd-root) [data-testid="stFileUploader"] {
+ background:#101f33 !important;border-color:#36516e !important;}
+.main:has(.gd-root) [data-testid="stFileUploader"] section {background:#101f33 !important;}
+.main:has(.gd-root) [data-testid="stFileUploader"] span,
+.main:has(.gd-root) [data-testid="stFileUploader"] small {color:#c4d2e2 !important;}
+.main:has(.gd-root) [data-testid="stForm"] {border-color:#29405b !important;background:#0d1b2d !important;}
+.main:has(.gd-root) hr {background:#22364d !important;margin:1rem 0 !important;}
+.main:has(.gd-root) [data-testid="stRadio"] > div {gap:.25rem;}
+.main:has(.gd-root) [data-testid="stRadio"] label {padding:.2rem .35rem;}
+.main:has(.gd-root) [data-testid="stRadio"] label[data-checked="true"] {
+ background:#173b60 !important;border-radius:7px;outline:1px solid #3b9eff;}
+@media(max-width:768px){
+ .gd-header {padding:16px;flex-direction:column;gap:10px;}
+ .gd-title {font-size:23px;}
+ .gd-section {align-items:flex-start;flex-direction:column;gap:3px;}
+ .gd-section-note {text-align:left;}
+ .gd-chart-title {min-height:0;}
+}
+"""
+        + CARD_CSS
+        + "</style>",
+        unsafe_allow_html=True,
+    )
+
+
+def _section(title, note=""):
+    st.markdown(
+        f'<div class="gd-section"><div class="gd-section-title">{esc(title)}</div>'
+        f'<div class="gd-section-note">{esc(note)}</div></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def _empty(title, message):
+    st.markdown(f'<div class="gd-empty"><strong>{esc(title)}</strong>{esc(message)}</div>',
+                unsafe_allow_html=True)
+
+
+def _header(title, subtitle, badge="Uploaded data"):
+    st.markdown(
+        f'<div class="gd-root gd-header"><div><div class="gd-brand">DANALYTICA · GENERAL DASHBOARD</div>'
+        f'<div class="gd-title">{esc(title)}</div><div class="gd-subtitle">{esc(subtitle)}</div></div>'
+        f'<div class="gd-badge">{esc(badge)}</div></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def _table(df: pd.DataFrame, limit=100):
+    view = df.head(limit)
+    head = "".join(f"<th>{esc(c)}</th>" for c in view.columns)
+    rows = []
+    for row in view.itertuples(index=False, name=None):
+        cells = []
+        for c, v in zip(view.columns, row):
+            if v is None or pd.isna(v):
+                text = "—"
+            elif isinstance(v, (float, np.floating)):
+                text = fmt(v)
+            elif isinstance(v, (int, np.integer)) and not isinstance(v, (bool, np.bool_)):
+                text = f"{v:,}"
+            else:
+                text = str(v)
+            content = esc(text)
+            if c == "Severity" and text in SEVERITIES:
+                content = f'<span class="gd-sev gd-sev-{text}">{content}</span>'
+            cells.append(f"<td>{content}</td>")
+        rows.append("<tr>" + "".join(cells) + "</tr>")
+    st.markdown(
+        f'<div class="gd-table-wrap"><table class="gd-table"><thead><tr>{head}</tr></thead>'
+        f'<tbody>{"".join(rows)}</tbody></table></div>',
+        unsafe_allow_html=True,
+    )
+    if len(df) > limit:
+        st.caption(f"Showing {limit:,} of {len(df):,} rows. Export the dashboard data to download every row.")
+
+
+def _upload_panel():
+    from modules.prep_recipe import content_token, excel_sheet_names, read_uploaded_table
+
+    uploaded = st.file_uploader(
+        "Upload a CSV or Excel file", type=["csv", "xlsx", "xls"], key="gd_upload",
+        help="The file becomes the active dataset for all DANALYTICA pages.",
+    )
+    if uploaded is None:
+        return
+    loaded = False
+    try:
+        sheets = excel_sheet_names(uploaded)
+        sheet = st.selectbox("Excel sheet", sheets, key="gd_upload_sheet") if sheets else 0
+        if st.button("Load dataset", type="primary", key="gd_load_upload"):
+            frame = read_uploaded_table(uploaded, sheet_name=sheet)
+            if frame.empty:
+                raise ValueError("The uploaded file contains no data rows.")
+            token = content_token(uploaded, extra=sheet) if sheets else content_token(uploaded)
+            st.session_state.df = frame.copy()
+            st.session_state.processed_df = frame.copy()
+            st.session_state.aggregated_df = None
+            st.session_state.uploaded_filename = uploaded.name
+            st.session_state.uploaded_file_token = token
+            st.session_state.prep_recipe_steps = []
+            st.session_state.recipe_join_tables = {}
+            st.session_state.pop("data_profile", None)
+            st.session_state.pop(STATE, None)
+            _bump()
+            loaded = True
+    except Exception as exc:
+        st.error(f"Could not load the file: {exc}")
+    if loaded:
+        st.rerun()
+
+
+def _source():
+    processed = st.session_state.get("processed_df")
+    if isinstance(processed, pd.DataFrame):
+        return processed
+    original = st.session_state.get("df")
+    return original if isinstance(original, pd.DataFrame) else None
+
+
+def _prepare(source: pd.DataFrame):
+    """Reuse preparation while the cleaned dataset is unchanged."""
+    try:
+        hashed = pd.util.hash_pandas_object(source, index=True, categorize=True).to_numpy()
+        digest = hashlib.blake2b(hashed.tobytes(), digest_size=16)
+        digest.update(repr(list(map(str, source.columns))).encode())
+        digest.update(repr(list(map(str, source.dtypes))).encode())
+        fingerprint = digest.hexdigest()
+    except (TypeError, ValueError):
+        fingerprint = None
+    cached = st.session_state.get("gd_prepared")
+    if fingerprint is not None and cached is not None and cached[0] == fingerprint:
+        return cached[1], cached[2]
+    df = normalize(source)
+    info = inspect_columns(df)
+    st.session_state["gd_prepared"] = (fingerprint, df, info)
+    st.session_state.pop("gd_dataset", None)
+    return df, info
+
+
+def _dataset(df, config):
+    key = (config["date"], config["frequency"], config["date_format"])
+    cached = st.session_state.get("gd_dataset")
+    if cached is not None and cached[0] == key and cached[1].raw is df:
+        return cached[1]
+    ds = Dataset.create(df, config["date"], config["frequency"], config["date_format"])
+    st.session_state["gd_dataset"] = (key, ds)
+    return ds
+
+
+def _parse_optional(text, title):
+    text = text.strip()
+    if not text:
+        return None
+    try:
+        value = float(text.replace(",", ""))
+    except ValueError as exc:
+        raise ValueError(f"{title} must be a number.") from exc
+    if not np.isfinite(value):
+        raise ValueError(f"{title} must be a finite number.")
+    return value
+
+
+def _filters(ds: Dataset, config: dict):
+    f = config["filters"]
+    errors = []
+    if ds.time is not None:
+        a, b = st.columns([1.1, 1.4])
+        with a:
+            frequency = st.radio("Time interval", FREQUENCIES, index=FREQUENCIES.index(config["frequency"]),
+                                 horizontal=True, key=_key("frequency"))
+            config["frequency"] = frequency
+        with b:
+            choice = st.selectbox(
+                "Date range", RANGE_OPTIONS, index=RANGE_OPTIONS.index(f["range"]), key=_key("range"),
+                help="Relative ranges end on the latest date in the uploaded data.",
+            )
+            f["range"] = choice
+        if f["range"] == "Custom range":
+            valid = ds.time.dropna()
+            if valid.empty:
+                errors.append("The selected date column contains no valid dates.")
+            else:
+                low, high = valid.min().date(), valid.max().date()
+                start = dt.date.fromisoformat(f["start"]) if f.get("start") else low
+                end = dt.date.fromisoformat(f["end"]) if f.get("end") else high
+                c1, c2 = st.columns(2)
+                with c1:
+                    start_value = st.date_input("Start date", value=start, min_value=min(low, start),
+                                                max_value=max(high, start), key=_key("start"), format="YYYY-MM-DD")
+                with c2:
+                    end_value = st.date_input("End date", value=end, min_value=min(low, end),
+                                              max_value=max(high, end), key=_key("end"), format="YYYY-MM-DD")
+                f["start"] = start_value.isoformat()
+                f["end"] = end_value.isoformat()
+
+    active = sum(bool(v) for v in f["groups"].values()) + len(f["numeric"])
+    with st.expander(f"Group and parameter filters ({active} active)" if active else "Group and parameter filters",
+                     expanded=bool(active)):
+        if config["groups"]:
+            groups = config["groups"]
+            # Render in rows to keep filters compact.
+            for i in range(0, len(groups), 3):
+                cols = st.columns(min(3, len(groups) - i))
+                for col_ui, g in zip(cols, groups[i:i + 3]):
+                    with col_ui:
+                        counts = ds.cat(g).value_counts()
+                        options = list(counts.index[:1000])
+                        selected = list(f["groups"].get(g, []))
+                        for v in selected:
+                            if v not in options:
+                                options.append(v)
+                        values = st.multiselect(
+                            label(g), options, default=selected, key=_key(f"filter_group_{g}"),
+                            placeholder="All values", help="Leave empty to include all values.",
+                        )
+                        if values:
+                            f["groups"][g] = list(values)
+                        else:
+                            f["groups"].pop(g, None)
+                        if len(counts) > 1000:
+                            st.caption(f"{label(g)}: the 1,000 most frequent values are available.")
+        else:
+            st.caption("Map grouping columns under Configure → Columns and layout to filter by plant, line, shift, or another category.")
+
+        remove = None
+        for r in f["numeric"]:
+            rid = r["id"]
+            c1, c2, c3, c4 = st.columns([2, 1, 1, 0.8])
+            with c1:
+                _select("Filter parameter", config["parameters"], r, "parameter", f"nf_p_{rid}")
+            with c2:
+                minimum = st.text_input("Minimum", value="" if r.get("min") is None else str(r["min"]),
+                                        key=_key(f"nf_min_{rid}"), placeholder="No minimum")
+            with c3:
+                maximum = st.text_input("Maximum", value="" if r.get("max") is None else str(r["max"]),
+                                        key=_key(f"nf_max_{rid}"), placeholder="No maximum")
+            with c4:
+                st.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
+                if st.button("Remove", key=_key(f"nf_remove_{rid}")):
+                    remove = rid
+            try:
+                r["min"] = _parse_optional(minimum, f"Minimum for {label(r['parameter'])}")
+                r["max"] = _parse_optional(maximum, f"Maximum for {label(r['parameter'])}")
+                if r["min"] is not None and r["max"] is not None and r["min"] > r["max"]:
+                    errors.append(f"The minimum for {label(r['parameter'])} is greater than its maximum.")
+            except ValueError as exc:
+                errors.append(str(exc))
+        if remove is not None:
+            f["numeric"] = [r for r in f["numeric"] if r["id"] != remove]
+            _bump()
+            st.rerun()
+
+        b1, b2, _ = st.columns([1, 1, 2])
+        with b1:
+            if st.button("Add parameter filter", key=_key("add_nf"),
+                         disabled=not config["parameters"] or len(f["numeric"]) >= 10):
+                f["numeric"].append({"id": next_id(config), "parameter": config["parameters"][0],
+                                     "min": None, "max": None})
+                st.rerun()
+        with b2:
+            if st.button("Reset filters", key=_key("reset_filters")):
+                config["filters"] = {"range": "All data", "start": None, "end": None, "groups": {}, "numeric": []}
+                _bump()
+                st.rerun()
+    return errors
+
+
+def _filter_description(config, start, end):
+    f = config["filters"]
+    parts = []
+    if start is not None and end is not None:
+        parts.append(f"{pd.Timestamp(start):%d %b %Y} – {pd.Timestamp(end):%d %b %Y}")
+    for g, values in f["groups"].items():
+        if values:
+            shown = ", ".join(values[:5]) + (f" +{len(values)-5}" if len(values) > 5 else "")
+            parts.append(f"{label(g)}: {shown}")
+    for r in f["numeric"]:
+        bounds = []
+        if r.get("min") is not None:
+            bounds.append(f"≥ {fmt(r['min'])}")
+        if r.get("max") is not None:
+            bounds.append(f"≤ {fmt(r['max'])}")
+        if bounds:
+            parts.append(f"{label(r['parameter'])} {' and '.join(bounds)}")
+    return "; ".join(parts) if parts else "All records"
+
+
+def _compute_kpis(full, filtered, config, start, end):
+    # Compare with the preceding period using the same non-date filters.
+    comparison = filtered
+    if full.time is not None:
+        other = dict(config["filters"])
+        other["range"] = "All data"
+        comparison, _, _ = apply_filters(full, other)
+    return [kpi_result(filtered, config, k, start, end, comparison=comparison) for k in config["kpis"]]
+
+
+def _render_chart(ds, config, ch, start, end):
+    title = chart_title(ch, ds)
+    st.markdown(f'<div class="gd-chart-title">{esc(title)}</div>', unsafe_allow_html=True)
+    try:
+        fig, notes = build_chart(ds, config, ch, start, end)
+    except (ValueError, TypeError, KeyError, IndexError) as exc:
+        fig, notes = None, [f"Could not draw this chart: {exc}"]
+    if fig is not None:
+        st.plotly_chart(fig, use_container_width=True, theme=None, key=_key(f"chart_plot_{ch['id']}"),
+                        config={"displaylogo": False, "responsive": True,
+                                "toImageButtonOptions": {"format": "png", "filename": "danalytica-chart"}})
+    else:
+        st.markdown(
+            f'<div class="gd-empty" style="margin-top:0;border-radius:0 0 12px 12px;">{esc(" ".join(notes))}</div>',
+            unsafe_allow_html=True,
+        )
+        return
+    for note in notes:
+        st.caption(note)
+
+
+def _chart_grid(ds, config, start, end):
+    charts = config["charts"]
+    if not charts:
+        _empty("No charts configured", "Open Configure → Charts to add a chart.")
+        return
+    n = int(config["columns"])
+    pending = []
+
+    def flush():
+        if not pending:
+            return
+        if len(pending) == 1:
+            _render_chart(ds, config, pending[0], start, end)
+        else:
+            cols = st.columns(len(pending))
+            for ui, ch in zip(cols, pending):
+                with ui:
+                    _render_chart(ds, config, ch, start, end)
+        pending.clear()
+
+    for ch in charts:
+        if ch.get("wide"):
+            flush()
+            _render_chart(ds, config, ch, start, end)
+        else:
+            pending.append(ch)
+            if len(pending) == n:
+                flush()
+    flush()
+
+
+def _overview(ds, config, kpis, alerts, start, end):
+    if kpis:
+        st.markdown('<div class="gd-kpis">' + "".join(kpi_html(k) for k in kpis) + "</div>",
+                    unsafe_allow_html=True)
+    else:
+        _empty("No KPI cards configured", "Open Configure → KPI cards to add performance indicators.")
+
+    targets = [k for k in kpis if finite(k["target"])]
+    if targets:
+        _section("Target performance", "Filtered selection compared with user-defined targets")
+        _table(kpi_table(targets)[["KPI", "Unit", "Value", "Target", "Variance", "Attainment (%)", "Status"]])
+
+    _section("Performance trends and comparisons",
+             f"{ds.frequency} intervals · weeks start on Monday" if ds.time is not None else "Grouped by the selected categories")
+    _chart_grid(ds, config, start, end)
+
+    _section("Threshold alerts", f"{len(alerts):,} triggered" if config["alerts"] else "No rules defined")
+    if not config["alerts"]:
+        _empty("No alert rules defined", "Add upper or lower limits under Configure → Alert rules.")
+    elif alerts.empty:
+        _empty("All checked values are within limits", "No enabled alert rule was triggered by the filtered data.")
+    else:
+        _table(alerts[["Severity", "Date", "Parameter", "Group", "Value", "Condition", "Message"]], limit=5)
+        if len(alerts) > 5:
+            st.caption("Open Alerts to review all triggered alerts.")
+
+
+def _breakdown(ds, config, start, end):
+    if config["groups"] and config["parameters"]:
+        _section("Group comparison", "Compare performance across plants, lines, shifts, or other uploaded groups")
+        c1, c2, c3 = st.columns([1, 2, 1])
+        state = st.session_state.setdefault("gd_breakdown", {})
+        if state.get("group") not in config["groups"]:
+            state["group"] = config["groups"][0]
+        state["parameters"] = [p for p in state.get("parameters", []) if p in config["parameters"]]
+        if not state["parameters"]:
+            state["parameters"] = [k["parameter"] for k in config["kpis"][:4]] or config["parameters"][:4]
+        with c1:
+            group = _select("Group by", config["groups"], state, "group", "bd_group")
+        with c2:
+            params = _multi("Parameters", config["parameters"], state, "parameters", "bd_params", max_selections=12)
+        with c3:
+            if "aggregation" not in state:
+                state["aggregation"] = "Automatic"
+            agg_choice = _select("Aggregation", ["Automatic"] + [a for a in AGGREGATIONS if a != "Weighted mean"],
+                                 state, "aggregation", "bd_agg")
+        cats = ds.cat(group)
+        counts = cats.value_counts()
+        table = pd.DataFrame({"Records": counts})
+        for p in params:
+            agg = default_aggregation(p) if agg_choice == "Automatic" else agg_choice
+            name = f"{label(p)} ({agg})"
+            while name in table.columns:
+                name += " "
+            table[name] = aggregate_groups(ds, [cats], p, agg)
+        table = table.reset_index().rename(columns={"index": label(group)})
+        table.columns = [label(group)] + list(table.columns[1:])
+        _table(table, limit=100)
+    else:
+        _empty("No grouping columns mapped",
+               "Map grouping columns under Configure → Columns and layout to compare plants, production lines, shifts, or other categories.")
+
+    _section("Aggregated data", f"{ds.frequency} summary" if ds.time is not None else "Summary of filtered records")
+    _table(summary_table(ds, config, start, end), limit=100)
+    _section("Filtered records", f"{len(ds):,} records")
+    _table(ds.raw.head(100), limit=100)
+    if len(ds) > 100:
+        st.caption(f"Showing the first 100 of {len(ds):,} filtered records.")
+
+
+def _alerts_view(config, alerts):
+    _section("Threshold alerts", "Calculated from the filtered uploaded data")
+    if not config["alerts"]:
+        _empty("No alert rules defined", "Add upper or lower limits under Configure → Alert rules.")
+        if st.button("Define alert rules", key=_key("define_alerts")):
+            st.session_state["gd_view"] = "Configure"
+            st.session_state["gd_config_view"] = "Alert rules"
+            _bump()
+            st.rerun()
+        return
+    counts = alerts["Severity"].value_counts() if not alerts.empty else {}
+    cards = []
+    for severity in SEVERITIES:
+        count = int(counts.get(severity, 0)) if not alerts.empty else 0
+        cards.append(
+            f'<div class="gd-kpi"><div class="gd-kpi-label">{severity}</div>'
+            f'<div class="gd-kpi-value">{count:,}</div></div>'
+        )
+    st.markdown('<div class="gd-kpis">' + "".join(cards) + "</div>", unsafe_allow_html=True)
+    severity = st.multiselect("Show severity", SEVERITIES, default=SEVERITIES, key=_key("alert_severity"))
+    shown = alerts[alerts["Severity"].isin(severity)] if not alerts.empty else alerts
+    if shown.empty:
+        _empty("No alerts to display", "No alerts match the current filters and severity selection.")
+    else:
+        _table(shown, limit=200)
+    st.download_button("Download alerts (CSV)", data=csv_bytes(shown), file_name="danalytica-alerts.csv",
+                       mime="text/csv", key=_key("download_alerts"), disabled=shown.empty)
+
+
+def _weight(obj, config, key):
+    if obj.get("aggregation") == "Weighted mean":
+        _select("Weight column", config["parameters"], obj, "weight", key, optional=True,
+                none_label="Select a weight column",
+                help="For example, weight gold grade or recovery by processed tonnes. Only positive weights are used.")
+        if obj.get("weight") is None:
+            st.warning("Select a weight column to calculate the weighted mean.")
+
+
+def _item_controls(config, collection, index, prefix):
+    items = config[collection]
+    c1, c2, c3, _ = st.columns([1, 1, 1, 3])
+    rid = items[index]["id"]
+    with c1:
+        if st.button("Move up", key=_key(f"{prefix}_up_{rid}"), disabled=index == 0):
+            items[index - 1], items[index] = items[index], items[index - 1]
+            _bump()
+            st.rerun()
+    with c2:
+        if st.button("Move down", key=_key(f"{prefix}_down_{rid}"), disabled=index == len(items) - 1):
+            items[index + 1], items[index] = items[index], items[index + 1]
+            _bump()
+            st.rerun()
+    with c3:
+        if st.button("Remove", key=_key(f"{prefix}_remove_{rid}")):
+            items.pop(index)
+            _bump()
+            st.rerun()
+
+
+def _edit_selection(config, collection, title, describe):
+    items = config[collection]
+    if not items:
+        return None, None
+    ids = [item["id"] for item in items]
+    lookup = {item["id"]: item for item in items}
+    state_key = f"gd_edit_{collection}"
+    current = st.session_state.get(state_key)
+    if current not in ids:
+        current = ids[0]
+    selected = st.selectbox(title, ids, index=ids.index(current), key=_key(f"edit_{collection}"),
+                            format_func=lambda i: f"{ids.index(i) + 1}. {describe(lookup[i])}")
+    st.session_state[state_key] = selected
+    return ids.index(selected), lookup[selected]
+
+
+def _added(config, collection, item):
+    config[collection].append(item)
+    st.session_state[f"gd_edit_{collection}"] = item["id"]
+    _bump()
+    st.rerun()
+
+
+def _configure_mapping(df, info, config):
+    _text("Dashboard title", config, "title", "title", max_chars=120)
+    c1, c2 = st.columns(2)
+    with c1:
+        date_options = list(dict.fromkeys(info["dates"] + [
+            c for c in df.columns
+            if c not in info["numbers"] and c not in info["dates"]
+        ]))
+        new_date = st.selectbox(
+            "Date or time column", [None] + date_options,
+            index=([None] + date_options).index(config["date"]) if config["date"] in date_options else 0,
+            format_func=lambda v: "No date column" if v is None else label(v),
+            key=_key("map_date"),
+            help="Choose a column containing dates or timestamps. Numeric dates should first be converted to dates in Data upload.",
+        )
+    with c2:
+        new_format = st.selectbox("Date format", DATE_FORMATS, index=DATE_FORMATS.index(config["date_format"]),
+                                  key=_key("map_date_format"))
+
+    numeric_options = [c for c in info["numbers"] if c != new_date]
+    # Allow users to map additional text columns that contain mostly numeric data.
+    extra = [c for c in df.columns if c not in numeric_options and c not in info["dates"] and c != new_date]
+    params_default = [p for p in config["parameters"] if p != new_date]
+    new_params = st.multiselect(
+        "Numeric parameters", numeric_options + extra, default=params_default,
+        format_func=label, key=_key("map_parameters"),
+        help="Parameters available for KPI cards, charts, targets, and alerts.",
+    )
+    group_options = [c for c in df.columns if c != new_date]
+    groups_default = [g for g in config["groups"] if g != new_date]
+    new_groups = st.multiselect(
+        "Grouping columns", group_options, default=groups_default, format_func=label,
+        key=_key("map_groups"),
+        help="For example: site, plant, production line, shift, ore type, or machine.",
+    )
+    _select("Charts per row", [1, 2, 3], config, "columns", "layout_columns", format_func=str)
+
+    changed = (
+        new_date != config["date"] or new_format != config["date_format"]
+        or list(new_params) != config["parameters"] or list(new_groups) != config["groups"]
+    )
+    if changed:
+        st.info("Apply the mapping to update the dashboard. Items that use removed parameters or groups will be removed or adjusted.")
+    if st.button("Apply column mapping", type="primary", key=_key("apply_mapping"), disabled=not changed):
+        c = copy.deepcopy(config)
+        params, groups = set(new_params), set(new_groups)
+        if c["date"] != new_date or c["date_format"] != new_format:
+            c["filters"].update({"range": "All data", "start": None, "end": None})
+        c["date"], c["date_format"] = new_date, new_format
+        c["parameters"], c["groups"] = list(new_params), list(new_groups)
+        c["kpis"] = [k for k in c["kpis"] if k["parameter"] in params]
+        for k in c["kpis"]:
+            if k.get("weight") not in params:
+                k["weight"] = None
+        for ch in c["charts"]:
+            ch["parameters"] = [p for p in ch["parameters"] if p in params]
+            ch["secondary"] = [p for p in ch["secondary"] if p in params]
+            for field in ("x", "weight"):
+                if ch.get(field) not in params:
+                    ch[field] = None
+            if ch.get("group") not in groups:
+                ch["group"] = None
+        c["targets"] = [
+            t for t in c["targets"]
+            if t["parameter"] in params and (t["source"] != "Data column" or t.get("column") in params)
+        ]
+        c["alerts"] = [a for a in c["alerts"] if a["parameter"] in params]
+        for a in c["alerts"]:
+            if a.get("group") not in groups:
+                a["group"] = None
+            if a.get("weight") not in params:
+                a["weight"] = None
+        c["filters"]["groups"] = {g: v for g, v in c["filters"]["groups"].items() if g in groups}
+        c["filters"]["numeric"] = [r for r in c["filters"]["numeric"] if r["parameter"] in params]
+        _replace(c)
+        st.rerun()
+
+    st.caption("The dashboard uses the cleaned, row-level dataset. The sidebar Time Aggregation setting applies to other pages.")
+
+
+def _configure_kpis(config):
+    params = config["parameters"]
+    if st.button("Add KPI card", key=_key("add_kpi"), disabled=not params or len(config["kpis"]) >= MAX_KPIS):
+        used = {k["parameter"] for k in config["kpis"]}
+        p = next((p for p in params if p not in used), params[0])
+        _added(config, "kpis", make_kpi(config, p))
+    index, k = _edit_selection(config, "kpis", "KPI card to edit", lambda k: k["label"] or label(k["parameter"]))
+    if k is None:
+        _empty("No KPI cards", "Add a KPI card to summarize a parameter.")
+        return
+    rid = k["id"]
+    c1, c2 = st.columns(2)
+    with c1:
+        old = k["parameter"]
+        p = _select("Parameter", params, k, "parameter", f"k_p_{rid}")
+        if p != old:
+            if k["label"] == label(old):
+                k["label"] = label(p)
+            from ui.general_dashboard_data import infer_unit
+            k["unit"] = infer_unit(p)
+            k["aggregation"] = default_aggregation(p)
+            _bump()
+            st.rerun()
+        _text("Card label", k, "label", f"k_label_{rid}")
+    with c2:
+        _select("Aggregation", AGGREGATIONS, k, "aggregation", f"k_agg_{rid}")
+        _text("Unit", k, "unit", f"k_unit_{rid}", max_chars=30)
+    _weight(k, config, f"k_weight_{rid}")
+    c3, c4 = st.columns(2)
+    with c3:
+        _select("Performance direction", DIRECTIONS, k, "direction", f"k_dir_{rid}",
+                help="Controls whether an increase is shown as favourable or unfavourable.")
+    with c4:
+        _check("Show target for this KPI", k, "show_target", f"k_target_{rid}")
+    st.caption("Define targets under Configure → Targets. A target applies to every KPI and chart for that parameter.")
+    _item_controls(config, "kpis", index, "kpi")
+
+
+def _configure_charts(config):
+    params = config["parameters"]
+    if st.button("Add chart", key=_key("add_chart"), disabled=not params or len(config["charts"]) >= MAX_CHARTS):
+        ch = make_chart(config, params[:1], axis="Time" if config["date"] else "Category",
+                        group=None if config["date"] else (config["groups"][0] if config["groups"] else None))
+        _added(config, "charts", ch)
+
+    def describe(ch):
+        return ch["title"] or (", ".join(label(p) for p in ch["parameters"][:3]) or "New chart") + f" · {ch['type']}"
+
+    index, ch = _edit_selection(config, "charts", "Chart to edit", describe)
+    if ch is None:
+        _empty("No charts", "Add a chart to display your parameters.")
+        return
+    rid = ch["id"]
+    c1, c2 = st.columns(2)
+    with c1:
+        _text("Chart title", ch, "title", f"c_title_{rid}", placeholder="Automatic title")
+        _select("Chart type", CHART_TYPES, ch, "type", f"c_type_{rid}")
+    with c2:
+        _multi("Chart parameters", params, ch, "parameters", f"c_params_{rid}", max_selections=12)
+        if ch["type"] not in ("Histogram", "Box", "Scatter"):
+            _select("Chart aggregation", AGGREGATIONS, ch, "aggregation", f"c_agg_{rid}")
+    kind = ch["type"]
+    _weight(ch, config, f"c_weight_{rid}") if kind not in ("Histogram", "Box", "Scatter") else None
+
+    c3, c4 = st.columns(2)
+    with c3:
+        if kind == "Scatter":
+            if ch.get("x") is None and params:
+                ch["x"] = next((p for p in params if p not in ch["parameters"]), params[0])
+            _select("X-axis parameter", params, ch, "x", f"c_x_{rid}")
+        elif kind not in ("Histogram", "Box", "Donut", "Pie"):
+            axes = ["Time", "Category"] if config["date"] else ["Category"]
+            if ch["axis"] not in axes:
+                ch["axis"] = axes[0]
+            _select("Horizontal axis", axes, ch, "axis", f"c_axis_{rid}")
+    with c4:
+        group_label = "Group / category"
+        _select(group_label, config["groups"], ch, "group", f"c_group_{rid}", optional=True,
+                none_label="No grouping",
+                help="Split a time chart into groups, or compare categories. Add grouping columns under Columns and layout.")
+
+    if kind == "Combination":
+        _multi("Secondary axis parameters", [p for p in params if p not in ch["parameters"]],
+               ch, "secondary", f"c_secondary_{rid}", max_selections=6,
+               help="Secondary parameters use their KPI aggregation, or an aggregation inferred from the column name.")
+
+    c5, c6 = st.columns(2)
+    with c5:
+        if kind == "Scatter":
+            trends = ["None", "Linear trend"]
+        elif kind in ("Line", "Bar", "Stacked bar", "Area", "Stacked area", "Combination") and ch["axis"] == "Time" and config["date"]:
+            trends = TRENDS
+        else:
+            trends = ["None"]
+        if ch["trend"] not in trends:
+            ch["trend"] = "None"
+        _select("Trend", trends, ch, "trend", f"c_trend_{rid}")
+        if ch["trend"] == "Moving average":
+            ch["window"] = int(st.number_input("Moving average window (periods)", min_value=2, max_value=365,
+                                               value=int(ch["window"]), step=1, key=_key(f"c_window_{rid}")))
+    with c6:
+        if kind not in ("Histogram", "Box", "Scatter", "Donut", "Pie", "Heatmap"):
+            _check("Show targets", ch, "show_target", f"c_target_{rid}")
+        _check("Full-width chart", ch, "wide", f"c_wide_{rid}")
+    _item_controls(config, "charts", index, "chart")
+
+
+def _configure_targets(ds, config):
+    params = config["parameters"]
+    st.caption("Targets are defined by you or read from your uploaded data. Each parameter can have one target, shared by its KPI cards and charts.")
+    available = [p for p in params if p not in {t["parameter"] for t in config["targets"]}]
+    if st.button("Add target", key=_key("add_target"), disabled=not available or len(config["targets"]) >= MAX_RULES):
+        p = next((k["parameter"] for k in config["kpis"] if k["parameter"] in available), available[0])
+        median = ds.num(p).median()
+        basis = "Daily total" if default_aggregation(p) == "Sum" and config["date"] else "Constant level"
+        _added(config, "targets", {
+            "id": next_id(config), "parameter": p, "source": "Fixed value",
+            "value": float(round(median, 4)) if finite(median) else 0.0,
+            "column": None, "basis": basis,
+        })
+    index, t = _edit_selection(config, "targets", "Target to edit", lambda t: label(t["parameter"]))
+    if t is None:
+        _empty("No targets defined", "Add a target to compare actual performance with a planned value.")
+        return
+    rid = t["id"]
+    used = {x["parameter"] for x in config["targets"] if x["id"] != rid}
+    c1, c2 = st.columns(2)
+    with c1:
+        old_parameter = t["parameter"]
+        _select("Target parameter", [p for p in params if p not in used], t, "parameter", f"t_p_{rid}")
+        if t["parameter"] != old_parameter:
+            p = t["parameter"]
+            median = ds.num(p).median()
+            t["value"] = float(round(median, 4)) if finite(median) else 0.0
+            t["basis"] = "Daily total" if default_aggregation(p) == "Sum" and config["date"] else "Constant level"
+            _bump()
+            st.rerun()
+    with c2:
+        _select("Target source", TARGET_SOURCES, t, "source", f"t_source_{rid}")
+    if t["source"] == "Data column":
+        _select("Target column", [p for p in params if p != t["parameter"]], t, "column", f"t_col_{rid}",
+                optional=True, none_label="Select a target column")
+        if t["column"] is None:
+            st.warning("Select the column containing target values.")
+        else:
+            st.caption("The target column is aggregated in the same way as the actual parameter.")
+    else:
+        c3, c4 = st.columns(2)
+        with c3:
+            _number("Target value", t, "value", f"t_value_{rid}")
+        with c4:
+            _select("Target basis", TARGET_BASES, t, "basis", f"t_basis_{rid}")
+        if t["basis"] == "Constant level":
+            st.caption("Use a constant level for recovery, grade, throughput, power, or other rates and averages.")
+        else:
+            st.caption("Quantity targets apply to summed values. They cover every calendar day in the selected range, including days without uploaded records. Weekly and monthly targets are distributed evenly across calendar days.")
+    if st.button("Remove target", key=_key(f"t_remove_{rid}")):
+        config["targets"].pop(index)
+        _bump()
+        st.rerun()
+
+
+def _configure_alerts(ds, config):
+    params = config["parameters"]
+    st.caption("Alerts flag uploaded records or aggregated periods that cross limits you define. They do not send external notifications.")
+    if st.button("Add alert rule", key=_key("add_alert"), disabled=not params or len(config["alerts"]) >= MAX_RULES):
+        p = config["kpis"][0]["parameter"] if config["kpis"] else params[0]
+        upper = ds.num(p).quantile(0.95)
+        _added(config, "alerts", {
+            "id": next_id(config), "parameter": p, "operator": "Above",
+            "threshold": float(round(upper, 4)) if finite(upper) else 0.0,
+            "severity": "Warning", "basis": "Individual records",
+            "aggregation": default_aggregation(p), "weight": None, "group": None,
+            "message": "", "enabled": True,
+        })
+    index, a = _edit_selection(config, "alerts", "Alert rule to edit",
+                               lambda a: f"{label(a['parameter'])} {a['operator'].lower()} {fmt(a['threshold'])}")
+    if a is None:
+        _empty("No alert rules", "Add a rule to flag values above or below an operating limit.")
+        return
+    rid = a["id"]
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        _select("Alert parameter", params, a, "parameter", f"a_p_{rid}")
+    with c2:
+        _select("Condition", OPERATORS, a, "operator", f"a_op_{rid}")
+    with c3:
+        _number("Threshold", a, "threshold", f"a_threshold_{rid}")
+    c4, c5, c6 = st.columns(3)
+    with c4:
+        _select("Severity", SEVERITIES, a, "severity", f"a_sev_{rid}")
+    with c5:
+        bases = ALERT_BASES if config["date"] else ["Individual records"]
+        if a["basis"] not in bases:
+            a["basis"] = bases[0]
+        _select("Evaluate", bases, a, "basis", f"a_basis_{rid}")
+    with c6:
+        _select("Alert grouping", config["groups"], a, "group", f"a_group_{rid}", optional=True,
+                none_label="No grouping")
+    if a["basis"] == "Aggregated periods":
+        _select("Alert aggregation", AGGREGATIONS, a, "aggregation", f"a_agg_{rid}")
+        _weight(a, config, f"a_weight_{rid}")
+    _text("Alert message", a, "message", f"a_message_{rid}", max_chars=200,
+          placeholder="Automatic message")
+    _check("Enable this alert rule", a, "enabled", f"a_enabled_{rid}")
+    if st.button("Remove alert rule", key=_key(f"a_remove_{rid}")):
+        config["alerts"].pop(index)
+        _bump()
+        st.rerun()
+
+
+def _configure_save(df, info, config):
+    st.caption("Save the dashboard configuration to reuse its column mapping, KPI cards, charts, targets, alerts, and filters. The configuration file contains no dataset rows.")
+    st.download_button(
+        "Download dashboard configuration", data=json.dumps(config, indent=2, ensure_ascii=False).encode("utf-8"),
+        file_name="danalytica-dashboard-config.json", mime="application/json", key=_key("save_config"),
+    )
+    uploaded = st.file_uploader("Restore a dashboard configuration", type=["json"], key=_key("restore_config"))
+    if uploaded is not None and st.button("Apply saved configuration", type="primary", key=_key("apply_config")):
+        try:
+            restored = validate_config(uploaded.getvalue(), df)
+            incomplete = [t for t in restored["targets"] if t["source"] == "Data column" and not t.get("column")]
+            if incomplete:
+                raise ValueError("A saved target is missing its target column.")
+        except ValueError as exc:
+            st.error(f"Could not restore the configuration: {exc}")
+        else:
+            _replace(restored)
+            st.rerun()
+    st.markdown("---")
+    if st.button("Reset dashboard to automatic layout", key=_key("reset_dashboard")):
+        _replace(default_config(df, info))
+        st.rerun()
+    st.markdown("---")
+    st.markdown("**Replace dataset**")
+    _upload_panel()
+
+
+def _configure(df, info, ds, config):
+    sections = ["Columns and layout", "KPI cards", "Charts", "Targets", "Alert rules", "Save and restore"]
+    current = st.session_state.get("gd_config_view", sections[0])
+    if current not in sections:
+        current = sections[0]
+    section = st.radio("Configuration section", sections, index=sections.index(current),
+                       horizontal=True, key=_key("config_view"))
+    st.session_state["gd_config_view"] = section
+    if section == "Columns and layout":
+        _configure_mapping(df, info, config)
+    elif section == "KPI cards":
+        _configure_kpis(config)
+    elif section == "Charts":
+        _configure_charts(config)
+    elif section == "Targets":
+        _configure_targets(ds, config)
+    elif section == "Alert rules":
+        _configure_alerts(ds, config)
+    elif section == "Save and restore":
+        _configure_save(df, info, config)
+
+
+def _metadata(config, ds, full, start, end):
+    return [
+        ("Dataset", str(st.session_state.get("uploaded_filename") or "Uploaded dataset")),
+        ("Filters", _filter_description(config, start, end)),
+        ("Records", f"{len(ds):,} of {len(full):,}"),
+        ("Time interval", config["frequency"] if ds.time is not None else "No date column"),
+        ("Source", "Uploaded data; not a live feed"),
+    ]
+
+
+def _export(ds, full, config, kpis, alerts, start, end):
+    _section("Export dashboard", "Exports reflect the current filters and configuration")
+    st.caption("The HTML report is self-contained and opens offline. The Excel workbook contains KPI results, aggregated data, alerts, and filtered records.")
+    metadata = _metadata(config, ds, full, start, end)
+    signature = hashlib.sha256(
+        json.dumps(config, sort_keys=True, default=str).encode()
+        + repr((len(ds), len(full), st.session_state.get("gd_prepared", (None,))[0])).encode()
+    ).hexdigest()
+
+    kind = st.radio("Export format", ["HTML report", "Excel workbook", "Filtered data (CSV)",
+                                      "Aggregated data (CSV)", "Alerts (CSV)"],
+                    horizontal=True, key=_key("export_kind"))
+    saved = st.session_state.get("gd_export")
+    if saved and (saved["signature"] != signature or saved["kind"] != kind):
+        st.session_state.pop("gd_export", None)
+        saved = None
+
+    if st.button("Prepare export", type="primary", key=_key("prepare_export")):
+        try:
+            with st.spinner("Preparing export…"):
+                if kind == "HTML report":
+                    charts = []
+                    for ch in config["charts"]:
+                        fig, notes = build_chart(ds, config, ch, start, end)
+                        charts.append((chart_title(ch, ds), fig, notes))
+                    data = html_report(config["title"], metadata, kpis, charts, alerts,
+                                       summary_table(ds, config, start, end))
+                    name, mime = "danalytica-dashboard.html", "text/html"
+                elif kind == "Excel workbook":
+                    data = excel_bytes({
+                        "Overview": pd.DataFrame(metadata, columns=["Item", "Value"]),
+                        "KPIs": kpi_table(kpis),
+                        "Aggregated data": summary_table(ds, config, start, end),
+                        "Alerts": alerts,
+                        "Filtered data": ds.raw,
+                    })
+                    name = "danalytica-dashboard.xlsx"
+                    mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                elif kind == "Filtered data (CSV)":
+                    data, name, mime = csv_bytes(ds.raw), "danalytica-filtered-data.csv", "text/csv"
+                elif kind == "Aggregated data (CSV)":
+                    data, name, mime = csv_bytes(summary_table(ds, config, start, end)), "danalytica-aggregated-data.csv", "text/csv"
+                else:
+                    data, name, mime = csv_bytes(alerts), "danalytica-alerts.csv", "text/csv"
+            saved = {"signature": signature, "kind": kind, "data": data, "name": name, "mime": mime}
+            st.session_state["gd_export"] = saved
+        except Exception as exc:
+            st.error(f"Could not prepare the export: {exc}")
+    if saved:
+        st.success("Export is ready.")
+        st.download_button("Download export", data=saved["data"], file_name=saved["name"],
+                           mime=saved["mime"], key=_key("download_export"))
+
+
+def render_general_dashboard():
+    _css()
+    source = _source()
+    if source is None or source.empty:
+        _header("Operations performance dashboard",
+                "Build a dashboard from your production, processing, quality, and operating data.", "No dataset")
+        _empty("Upload data to create your dashboard",
+               "Upload a CSV or Excel file below, or use Data → Data upload. No machine learning training is required.")
+        _upload_panel()
+        return
+
+    try:
+        df, info = _prepare(source)
+    except Exception as exc:
+        _header("Operations performance dashboard", "The uploaded dataset could not be prepared.", "Data error")
+        st.error(f"Could not prepare the dataset: {exc}")
+        _upload_panel()
+        return
+
+    identity = (st.session_state.get("uploaded_file_token"), st.session_state.get("uploaded_filename"))
+    if STATE not in st.session_state or st.session_state.get("gd_identity") != identity:
+        _replace(default_config(df, info))
+        st.session_state["gd_identity"] = identity
+        st.session_state.pop("gd_breakdown", None)
+        st.session_state.pop("gd_export", None)
+
+    config, changed = reconcile_config(st.session_state[STATE], df)
+    if changed:
+        _replace(config)
+        st.warning("Some columns were removed from the dataset. The dashboard configuration was updated to match the remaining columns.")
+
+    filename = str(st.session_state.get("uploaded_filename") or "Uploaded dataset")
+    _header(config["title"] or "Operations performance dashboard",
+            f"{filename}  ·  {len(df):,} records  ·  {df.shape[1]:,} columns", "Uploaded data")
+
+    if not info["numbers"]:
+        _empty("No numeric parameters found",
+               "The dashboard needs at least one numeric column. Convert a column to numeric in Data → Data upload, or upload another file.")
+        _upload_panel()
+        return
+
+    ds = _dataset(df, config)
+    errors = _filters(ds, config)
+    if ds.frequency != config["frequency"]:
+        ds = _dataset(df, config)
+
+    view_current = st.session_state.get("gd_view", "Overview")
+    if view_current not in VIEWS:
+        view_current = "Overview"
+    view = st.radio("Dashboard view", VIEWS, index=VIEWS.index(view_current), horizontal=True,
+                    key=_key("view"), label_visibility="collapsed")
+    st.session_state["gd_view"] = view
+
+    if view == "Configure":
+        _configure(df, info, ds, config)
+        return
+
+    if ds.time is not None:
+        invalid = int(ds.time.isna().sum())
+        if invalid == len(ds):
+            st.error(f"No valid dates were found in {label(config['date'])}. Choose another date column or change the date format under Configure → Columns and layout.")
+            return
+        if invalid:
+            st.warning(f"{invalid:,} records have missing or invalid dates and are excluded from the dashboard.")
+
+    if errors:
+        for error in errors:
+            st.error(error)
+        return
+
+    # Incomplete targets can exist while the user is editing a new target.
+    effective = config
+    if any(t["source"] == "Data column" and not t.get("column") for t in config["targets"]):
+        effective = dict(config)
+        effective["targets"] = [t for t in config["targets"] if not (t["source"] == "Data column" and not t.get("column"))]
+        st.warning("A target has no target column selected. Complete it under Configure → Targets.")
+
+    try:
+        filtered, start, end = apply_filters(ds, config["filters"])
+    except ValueError as exc:
+        st.error(str(exc))
+        return
+
+    st.markdown(
+        f'<div class="gd-filter-note">{len(filtered):,} of {len(ds):,} records · '
+        f'{esc(_filter_description(config, start, end))}</div>',
+        unsafe_allow_html=True,
+    )
+    if len(filtered) == 0:
+        _empty("No records match these filters", "Change the date range or reset the filters to display the dashboard.")
+        if st.button("Reset all filters", key=_key("reset_empty")):
+            config["filters"] = {"range": "All data", "start": None, "end": None, "groups": {}, "numeric": []}
+            _bump()
+            st.rerun()
+        return
+
+    if not config["parameters"]:
+        _empty("No parameters mapped", "Select numeric parameters under Configure → Columns and layout.")
+        return
+
+    kpis = _compute_kpis(ds, filtered, effective, start, end)
+    alerts = evaluate_alerts(filtered, effective)
+    if view == "Overview":
+        _overview(filtered, effective, kpis, alerts, start, end)
+    elif view == "Breakdown & data":
+        _breakdown(filtered, effective, start, end)
+    elif view == "Alerts":
+        _alerts_view(effective, alerts)
+    elif view == "Export":
+        _export(filtered, ds, effective, kpis, alerts, start, end)
