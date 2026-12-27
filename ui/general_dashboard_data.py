@@ -593,6 +593,9 @@ def is_partial(ds: Dataset, period, start=None, end=None) -> bool:
 
 def kpi_result(ds: Dataset, config: dict, kpi: dict, start=None, end=None,
                comparison: Dataset | None = None) -> dict:
+    if kpi.get("categorical"):
+        from ui.general_dashboard_selection import categorical_kpi
+        return categorical_kpi(ds, config, kpi, start, end)
     col, agg, weight = kpi["parameter"], kpi["aggregation"], kpi.get("weight")
     target = find_target(config, col)
     scope, scope_start, scope_end, chosen = reporting_scope(ds, config, start, end)
@@ -1071,11 +1074,14 @@ def referenced_columns(config: dict) -> set[str]:
         refs.update(x for x in (a.get("parameter"), a.get("group"), a.get("weight")) if x is not None)
     refs.update(config.get("filters", {}).get("groups", {}).keys())
     refs.update(r.get("parameter") for r in config.get("filters", {}).get("numeric", []))
+    if config.get("selection"):
+        from ui.general_dashboard_selection import selection_columns
+        refs.update(selection_columns(config["selection"]))
     refs.discard(None)
     return refs
 
 
-def validate_config(payload, df: pd.DataFrame) -> dict:
+def validate_config(payload, df: pd.DataFrame, reconcile_missing: bool = False) -> dict:
     """Validate an imported dashboard configuration against the current dataset."""
     if isinstance(payload, (bytes, str)):
         if len(payload) > 1_000_000:
@@ -1088,6 +1094,7 @@ def validate_config(payload, df: pd.DataFrame) -> dict:
         raise ValueError("This file is not a supported DANALYTICA dashboard configuration.")
     c = copy.deepcopy(payload)
     columns = set(df.columns)
+    adapt = reconcile_missing and isinstance(c.get("selection"), dict)
 
     def require(condition, message):
         if not condition:
@@ -1096,7 +1103,8 @@ def validate_config(payload, df: pd.DataFrame) -> dict:
     def col(value, optional=False):
         if value is None and optional:
             return
-        require(isinstance(value, str) and value in columns, f"Column {value!r} is not available in the current dataset.")
+        require(isinstance(value, str) and (adapt or value in columns),
+                f"Column {value!r} is not available in the current dataset.")
 
     def choice(value, options, field):
         require(value in options, f"Invalid value for {field}.")
@@ -1220,7 +1228,13 @@ def validate_config(payload, df: pd.DataFrame) -> dict:
         number(r.get("min"), "minimum filter", optional=True)
         number(r.get("max"), "maximum filter", optional=True)
 
+    if "selection" in c:
+        from ui.general_dashboard_selection import validate_selection
+        validate_selection(c, col)
+
     c["next_id"] = max(ids or {0})
+    if adapt:
+        c, _ = reconcile_config(c, df)
     return c
 
 
@@ -1256,15 +1270,24 @@ def reconcile_config(config: dict, df: pd.DataFrame) -> tuple[dict, bool]:
                 a[field] = None
     c["filters"]["groups"] = {g: v for g, v in c["filters"]["groups"].items() if g in available}
     c["filters"]["numeric"] = [r for r in c["filters"]["numeric"] if r["parameter"] in available]
+    if c.get("selection"):
+        from ui.general_dashboard_selection import reconcile_selection
+        reconcile_selection(c, available)
     return c, True
 
 
 def summary_table(ds: Dataset, config: dict, start=None, end=None) -> pd.DataFrame:
     """One row per period, with each mapped parameter aggregated appropriately."""
     params = config["parameters"]
+    custom = "_custom_selection" in config
     if ds.time is None:
         rows = []
-        for p in params:
+        for p in (config["_custom_selection"] if custom else params):
+            if custom and p in config["groups"]:
+                from ui.general_dashboard_selection import most_frequent
+                value, _ = most_frequent(ds.raw[p])
+                rows.append({"Parameter": label(p), "Aggregation": "Most frequent", "Value": value})
+                continue
             agg = _parameter_aggregation(config, p)
             weight = _parameter_weight(config, p)
             rows.append({"Parameter": label(p), "Aggregation": agg, "Value": aggregate_value(ds, p, agg, weight)})
@@ -1278,7 +1301,14 @@ def summary_table(ds: Dataset, config: dict, start=None, end=None) -> pd.DataFra
     out = pd.DataFrame(index=index)
     out.index.name = "Period"
     out["Records"] = periods.value_counts().reindex(index, fill_value=0).astype(int)
-    for p in params:
+    for p in (config["_custom_selection"] if custom else params):
+        if custom and p in config["groups"]:
+            from ui.general_dashboard_selection import category_periods
+            name = f"{label(p)} (Most frequent)"
+            while name in out.columns:
+                name += " "
+            out[name] = category_periods(ds, p).reindex(index)
+            continue
         agg = _parameter_aggregation(config, p)
         weight = _parameter_weight(config, p)
         name = f"{label(p)} ({agg})"
@@ -1374,6 +1404,11 @@ def breakdown_table(ds: Dataset, config: dict, group: str, params: list[str],
 
 def source_records(ds: Dataset, config: dict) -> pd.DataFrame:
     derived = config.get("_record_count")
+    if "_record_columns" in config:
+        date = config.get("date")
+        columns = ([date] if date is not None and ds.time is not None else []) + list(config["_record_columns"])
+        columns = [c for c in dict.fromkeys(columns) if c in ds.raw.columns and c != derived]
+        return ds.raw.loc[:, columns]
     if derived and derived in ds.raw.columns:
         return ds.raw.drop(columns=[derived])
     return ds.raw
