@@ -724,6 +724,8 @@ def kpi_html(k: dict) -> str:
         status = k["status"]
         tone = "good" if status == "On target" else ("bad" if status in ("Below target", "Above target") else "neutral")
         attainment = f' · {k["attainment"]:,.1f}%' if finite(k["attainment"]) else ""
+        if finite(k["attainment"]) and k["attainment"] != 100 and f'{k["attainment"]:.1f}' == "100.0":
+            attainment = " · >99.9%" if k["attainment"] < 100 else " · <100.1%"
         target = (
             f'<div class="gd-target {tone}"><div>Target {esc(fmt(k["target"], True))}{esc(attainment)}</div>'
             f'<div class="gd-target-status">{esc(status)}</div></div>'
