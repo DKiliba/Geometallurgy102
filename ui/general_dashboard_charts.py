@@ -12,8 +12,8 @@ from plotly.offline import get_plotlyjs
 from plotly.subplots import make_subplots
 
 from ui.general_dashboard_data import (
-    Dataset, aggregate_groups, aggregate_value, find_target, finite, fmt, label,
-    target_series, time_series,
+    PERIOD_NOUNS, Dataset, aggregate_groups, aggregate_value, find_target, finite, fmt, label,
+    period_label, period_values, reporting_scope, target_series, time_series,
 )
 
 BG = "#0B1626"
@@ -30,25 +30,39 @@ def esc(value) -> str:
     return html.escape(str(value), quote=True)
 
 
-def chart_title(ch: dict, ds: Dataset) -> str:
-    if ch.get("title", "").strip():
-        return ch["title"].strip()
+def chart_title(ch: dict, ds: Dataset, config: dict | None = None) -> str:
     params = ch["parameters"]
     names = ", ".join(label(p) for p in params[:3])
     if len(params) > 3:
         names += f" +{len(params) - 3}"
-    if not names:
-        return "New chart"
     kind = ch["type"]
-    if kind in ("Histogram", "Box"):
-        return f"{names} distribution"
-    if kind == "Scatter":
-        return f"{names} vs {label(ch['x'])}" if ch.get("x") else names
-    if kind == "Heatmap":
-        return f"{names} heatmap"
-    if ch["axis"] == "Category" or ds.time is None:
-        return f"{names} by {label(ch['group'])}" if ch.get("group") else names
-    return f"{names} — {ds.frequency.lower()}"
+    custom = ch.get("title", "").strip()
+    if custom:
+        base = custom
+    elif not names:
+        return "New chart"
+    elif kind in ("Histogram", "Box"):
+        base = f"{names} distribution"
+    elif kind == "Scatter":
+        base = f"{names} vs {label(ch['x'])}" if ch.get("x") else names
+    elif kind == "Heatmap":
+        base = f"{names} heatmap"
+    elif ch["axis"] == "Category" or ds.time is None:
+        base = f"{names} by {label(ch['group'])}" if ch.get("group") else names
+    else:
+        base = names
+    if ds.time is None:
+        return base
+    frequency = ds.frequency.lower()
+    if kind in ("Histogram", "Box", "Scatter"):
+        return f"{base} — {frequency} values"
+    if ch["axis"] == "Time":
+        return f"{base} — {frequency}"
+    if config is not None:
+        _, _, _, chosen = reporting_scope(ds, config)
+        scope = period_label(chosen, ds.frequency) if chosen is not None else "entire filtered range"
+        return f"{base} — {scope}"
+    return f"{base} — {frequency}"
 
 
 def style(fig: go.Figure, height: int = 350) -> go.Figure:
@@ -122,6 +136,21 @@ def _add_trend(fig, ch, x, y, name, color, secondary=False):
 
 def build_chart(ds: Dataset, config: dict, ch: dict, start=None, end=None):
     """Return (figure, notes). Figure is None when the chart cannot be drawn."""
+    kind = ch["type"]
+    category_chart = (
+        kind in ("Donut", "Pie")
+        or (ch["axis"] == "Category" and kind not in ("Histogram", "Box", "Scatter"))
+    )
+    if ds.time is not None and len(ds) and category_chart:
+        scope, scope_start, scope_end, chosen = reporting_scope(ds, config, start, end)
+        return _build_chart(scope, config, ch, scope_start, scope_end)
+    fig, notes = _build_chart(ds, config, ch, start, end)
+    if ds.time is not None and fig is not None and kind in ("Histogram", "Box", "Scatter"):
+        notes = [f"Each value represents one {PERIOD_NOUNS[ds.frequency]} in the filtered date range."] + notes
+    return fig, notes
+
+
+def _build_chart(ds: Dataset, config: dict, ch: dict, start=None, end=None):
     notes = []
     params = list(ch["parameters"])
     kind = ch["type"]
@@ -131,7 +160,7 @@ def build_chart(ds: Dataset, config: dict, ch: dict, start=None, end=None):
         return None, ["Select at least one parameter for this chart."]
     agg, weight = ch["aggregation"], ch.get("weight")
     group = ch.get("group")
-    if agg == "Weighted mean" and weight is None and kind not in ("Scatter", "Histogram", "Box"):
+    if agg == "Weighted mean" and weight is None and (ds.time is not None or kind not in ("Scatter", "Histogram", "Box")):
         return None, ["Select a weight column for the weighted mean."]
 
     if kind == "Histogram":
@@ -145,18 +174,18 @@ def build_chart(ds: Dataset, config: dict, ch: dict, start=None, end=None):
                 notes.append(f"Showing the 12 groups with the most records; {omitted} other groups are omitted.")
             cats = ds.cat(group)
             for i, g in enumerate(groups):
-                vals = ds.num(p)[cats == g].dropna()
+                vals = period_values(ds, p, agg, weight, group, g)
                 fig.add_trace(go.Histogram(x=vals, name=g, opacity=0.65, marker_color=PALETTE[i % len(PALETTE)]))
             fig.update_layout(barmode="overlay")
         else:
             for i, p in enumerate(params):
-                fig.add_trace(go.Histogram(x=ds.num(p).dropna(), name=label(p), opacity=0.7,
+                fig.add_trace(go.Histogram(x=period_values(ds, p, agg, weight), name=label(p), opacity=0.7,
                                            marker_color=PALETTE[i % len(PALETTE)]))
             fig.update_layout(barmode="overlay")
         if not any(len(t.x) for t in fig.data):
             return None, ["The selected parameters have no numeric values."]
         fig.update_xaxes(title_text=label(params[0]) if len(params) == 1 or group else "Value")
-        fig.update_yaxes(title_text="Records")
+        fig.update_yaxes(title_text=f"{PERIOD_NOUNS[ds.frequency].capitalize()}s" if ds.time is not None else "Records")
         return style(fig), notes
 
     if kind == "Box":
@@ -170,15 +199,15 @@ def build_chart(ds: Dataset, config: dict, ch: dict, start=None, end=None):
             if omitted:
                 notes.append(f"Showing the 12 groups with the most records; {omitted} other groups are omitted.")
             for i, g in enumerate(groups):
-                vals = ds.num(p)[cats == g].dropna()
+                vals = period_values(ds, p, agg, weight, group, g)
                 fig.add_trace(_box(vals, g, i))
         else:
             for i, p in enumerate(params):
-                fig.add_trace(_box(ds.num(p).dropna(), label(p), i))
+                fig.add_trace(_box(period_values(ds, p, agg, weight), label(p), i))
         if not fig.data or all(t.y is None or len(t.y) == 0 for t in fig.data):
             return None, ["The selected parameters have no numeric values."]
         if len(ds) > 5000:
-            notes.append("Outlier markers are hidden for large selections; quartiles use all filtered records.")
+            notes.append("Outlier markers are hidden for large selections; quartiles use all filtered values.")
         return style(fig), notes
 
     if kind == "Scatter":
@@ -201,8 +230,17 @@ def build_chart(ds: Dataset, config: dict, ch: dict, start=None, end=None):
                 series.append((p, label(p), np.ones(len(ds), dtype=bool)))
         sampled = False
         for i, (p, name, mask) in enumerate(series):
-            x, y = ds.num(xcol).to_numpy(), ds.num(p).to_numpy()
-            valid = mask & np.isfinite(x) & np.isfinite(y)
+            if ds.time is not None:
+                sub = ds if bool(mask.all()) else ds.subset(mask)
+                periods = sub.periods()
+                xs = aggregate_groups(sub, [periods], xcol, _secondary_agg(config, xcol), _secondary_weight(config, xcol))
+                ys = aggregate_groups(sub, [periods], p, agg, weight)
+                xs, ys = xs.align(ys, join="inner")
+                x, y = xs.to_numpy(dtype=float), ys.to_numpy(dtype=float)
+                valid = np.isfinite(x) & np.isfinite(y)
+            else:
+                x, y = ds.num(xcol).to_numpy(), ds.num(p).to_numpy()
+                valid = mask & np.isfinite(x) & np.isfinite(y)
             xv, yv = x[valid], y[valid]
             color = PALETTE[i % len(PALETTE)]
             px, py = xv, yv
@@ -222,7 +260,7 @@ def build_chart(ds: Dataset, config: dict, ch: dict, start=None, end=None):
         if not any(len(t.x) for t in fig.data):
             return None, ["There are no records with values for both scatter axes."]
         if sampled:
-            notes.append("Displaying up to 5,000 evenly spaced points per series; trend lines use all filtered records.")
+            notes.append("Displaying up to 5,000 evenly spaced points per series; trend lines use all filtered values.")
         fig.update_xaxes(title_text=label(xcol))
         fig.update_yaxes(title_text=label(params[0]) if len(params) == 1 or group else "Value")
         return style(fig), notes
@@ -535,11 +573,12 @@ def build_chart(ds: Dataset, config: dict, ch: dict, start=None, end=None):
                                          dash="dash", width=2), connectgaps=False))
 
     tick = "%b %Y" if ds.frequency == "Monthly" else "%d %b %Y"
+    hover = {"Daily": "%d %b %Y", "Weekly": "Week of %d %b %Y", "Monthly": "%b %Y"}[ds.frequency]
     if kind == "Horizontal bar":
-        fig.update_yaxes(type="date", tickformat=tick, autorange="reversed")
+        fig.update_yaxes(type="date", tickformat=tick, hoverformat=hover, autorange="reversed")
         fig.update_xaxes(title_text="Cumulative sum" if cumulative else agg)
     else:
-        fig.update_xaxes(type="date", tickformat=tick)
+        fig.update_xaxes(type="date", tickformat=tick, hoverformat=hover)
         fig.update_yaxes(title_text="Cumulative sum" if cumulative else agg,
                          **({"secondary_y": False} if combo else {}))
         fig.update_layout(hovermode="x unified")
@@ -569,6 +608,8 @@ def kpi_table(kpis: list[dict]) -> pd.DataFrame:
             "KPI": k["label"],
             "Parameter": label(k["parameter"]),
             "Aggregation": k["aggregation"],
+            "Time interval": k.get("interval", ""),
+            "Reporting period": k.get("scope", ""),
             "Unit": k["unit"],
             "Value": k["value"],
             "Target": k["target"],
@@ -630,6 +671,17 @@ def excel_bytes(sheets: dict[str, pd.DataFrame]) -> bytes:
     return buffer.getvalue()
 
 
+def _kpi_context(k: dict) -> str:
+    interval = k.get("interval")
+    if not interval:
+        return k["aggregation"]
+    if interval == "No date column":
+        return f'{k["aggregation"]} · all filtered records'
+    if k.get("scope") == "Entire filtered range":
+        return f'{k["aggregation"]} · entire filtered range'
+    return f'{interval} · {k["aggregation"].lower()}'
+
+
 def kpi_html(k: dict) -> str:
     unit = f'<span class="gd-unit">{" " if k["unit"] != "%" else ""}{esc(k["unit"])}</span>' if k["unit"] else ""
     change = ""
@@ -659,6 +711,14 @@ def kpi_html(k: dict) -> str:
         detail = f'<div class="gd-change-period"><span>{esc(current)}</span></div>' if current else ""
         change = f'<div class="gd-change neutral"><span>No previous-period comparison</span>{detail}</div>'
 
+    if k.get("range_detail"):
+        average = k.get("period_average")
+        detail = ""
+        if finite(average):
+            noun = PERIOD_NOUNS.get(k.get("interval"), "period")
+            detail = f'<div class="gd-change-period"><span>Average per {noun}: {esc(fmt(average, True))}</span></div>'
+        change = f'<div class="gd-change neutral"><span>{esc(k["range_detail"])}</span>{detail}</div>'
+
     target = ""
     if finite(k["target"]):
         status = k["status"]
@@ -674,7 +734,7 @@ def kpi_html(k: dict) -> str:
     return (
         f'<div class="gd-kpi"><div class="gd-kpi-label" title="{esc(k["label"])}">{esc(k["label"])}</div>'
         f'<div class="gd-kpi-value" title="{esc(fmt(k["value"]))}">{esc(fmt(k["value"], True))}{unit}</div>'
-        f'<div class="gd-kpi-agg">{esc(k["aggregation"])}</div>{change}{target}</div>'
+        f'<div class="gd-kpi-agg">{esc(_kpi_context(k))}</div>{change}{target}</div>'
     )
 
 
@@ -745,7 +805,7 @@ def html_table(df: pd.DataFrame, limit: int = 100) -> str:
 
 def html_report(title: str, metadata: list[tuple[str, str]], kpis: list[dict],
                 charts: list[tuple[str, object, list[str]]], alerts: pd.DataFrame,
-                summary: pd.DataFrame) -> bytes:
+                summary: pd.DataFrame, extra_tables: dict[str, pd.DataFrame] | None = None) -> bytes:
     meta = "".join(f"<div><span>{esc(k)}</span><strong>{esc(v)}</strong></div>" for k, v in metadata)
     cards = "".join(kpi_html(k) for k in kpis)
     panels = []
@@ -762,6 +822,12 @@ def html_report(title: str, metadata: list[tuple[str, str]], kpis: list[dict],
         target_html = "<section class='panel'><h2>Target performance</h2>" + html_table(
             kpi_table(targets)[["KPI", "Unit", "Value", "Target", "Variance", "Attainment (%)", "Status"]]
         ) + "</section>"
+    extra_html = "".join(
+        f"<section class='panel'><h2>{esc(name)}</h2>{html_table(table, 100)}</section>"
+        for name, table in (extra_tables or {}).items()
+    )
+    interval = dict(metadata).get("Time interval", "")
+    summary_title = f"{interval} aggregated data" if interval in PERIOD_NOUNS else "Aggregated data"
     document = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{esc(title)}</title>
@@ -793,8 +859,9 @@ th {{color:{MUTED};font-weight:600}} .muted {{color:{MUTED};font-size:12px}}
 <div class="grid">{''.join(panels)}</div>
 <div class="stack">
 {target_html}
+{extra_html}
 <section class="panel"><h2>Threshold alerts ({len(alerts):,})</h2>{html_table(alerts, 100)}</section>
-<section class="panel"><h2>Aggregated data</h2>{html_table(summary, 100)}</section>
+<section class="panel"><h2>{esc(summary_title)}</h2>{html_table(summary, 100)}</section>
 </div>
 </main></body></html>"""
     return document.encode("utf-8")
