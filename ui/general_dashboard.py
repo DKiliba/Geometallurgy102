@@ -327,7 +327,9 @@ body:has(.gd-root) [data-baseweb="calendar"] [role="presentation"] [alt] {
 .main:has(.gd-root) [data-testid="InputInstructions"] * {
  color:#b7c6d8 !important;-webkit-text-fill-color:#b7c6d8 !important;}
 .main:has(.gd-root) [data-testid="stMultiSelect"] [data-baseweb="tag"] {
- background:#1d446d !important;border:1px solid #527fa9 !important;}
+ background:#1d446d !important;border:1px solid #527fa9 !important;max-width:100% !important;}
+.main:has(.gd-root) [data-testid="stMultiSelect"] [data-baseweb="tag"] span {
+ max-width:none !important;}
 .main:has(.gd-root) [data-testid="stMultiSelect"] [data-baseweb="tag"] svg,
 .main:has(.gd-root) [data-testid="stMultiSelect"] [data-baseweb="tag"] svg path {
  fill:#e6edf5 !important;color:#e6edf5 !important;}
