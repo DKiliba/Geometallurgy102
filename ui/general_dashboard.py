@@ -200,6 +200,11 @@ def _css():
 .main:has(.gd-root) [data-baseweb="tab"] * {color:#e6edf5 !important;}
 .main:has(.gd-root) [data-baseweb="tab"][aria-selected="true"] {background:#155da3 !important;}
 .main:has(.gd-root) [data-baseweb="tab"][aria-selected="true"] * {color:#fff !important;}
+@media(max-width:768px){
+ .main:has(.gd-root) [data-baseweb="tab-list"] {gap:2px;padding:3px;}
+ .main:has(.gd-root) [data-baseweb="tab"] {flex:1 1 0;min-width:0;height:auto;padding:6px 3px;white-space:normal;}
+ .main:has(.gd-root) [data-baseweb="tab"] p {font-size:12px;line-height:1.25;white-space:normal;text-align:center;}
+}
 .main:has(.gd-root) [data-testid="stMarkdownContainer"] .gd-column-order .gd-column-chip {color:#e6edf5 !important;}
 .main:has(.gd-root) [data-testid="stMarkdownContainer"] .gd-unit,
 .main:has(.gd-root) [data-testid="stMarkdownContainer"] .gd-change span {color:#b7c6d8 !important;}
