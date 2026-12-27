@@ -22,7 +22,7 @@ from ui.general_dashboard_data import (
     default_aggregation, default_config, evaluate_alerts, finite, fmt, inspect_columns,
     kpi_result, label, make_chart, make_kpi, next_id, normalize, reconcile_config,
     summary_table, validate_config, add_record_count, alert_rule_summary, automatic_title,
-    available_periods, breakdown_table, is_partial, period_label, reporting_scope,
+    aggregated_alert_values, available_periods, breakdown_table, is_partial, period_label, period_start, reporting_scope,
     source_records, statistics_table, PERIOD_NOUNS, period_values,
     _parameter_aggregation, _parameter_weight,
 )
@@ -628,8 +628,14 @@ def _reporting_control(ds: Dataset, config: dict):
 
     noun = PERIOD_NOUNS[ds.frequency]
 
+    fallback = mode == "Selected period" and bool(periods) and current == latest and (
+        period_start(pd.Series([pd.Timestamp(config["selected_period"])]), ds.frequency).iloc[0] not in periods
+    )
+
     def display(v):
         if v == latest:
+            if fallback:
+                return f"Latest {noun} — {period_label(periods[0], ds.frequency)} (selected {noun} unavailable)"
             return f"Latest {noun}" + (f" — {period_label(periods[0], ds.frequency)}" if periods else "")
         if v == entire:
             return "Entire filtered range"
@@ -1226,7 +1232,8 @@ def _configure_alerts(ds, config):
         p = _select("Alert parameter", params, a, "parameter", f"a_p_{rid}")
         if p != old_parameter:
             agg = default_aggregation(p)
-            values = period_values(ds, p, agg) if ds.time is not None and a["basis"] == "Aggregated periods" else ds.num(p)
+            values = (aggregated_alert_values(ds, p, agg, group=a.get("group")).dropna()
+                      if a["basis"] == "Aggregated periods" else ds.num(p))
             q = 0.05 if a["operator"] in ("Below", "At or below") else 0.95
             initial = values.quantile(q) if len(values) else np.nan
             a.update(aggregation=agg, weight=None,
@@ -1274,6 +1281,10 @@ def _configure_save(df, info, config):
     if uploaded is not None and st.button("Apply saved configuration", type="primary", key=_key("apply_config")):
         try:
             restored = validate_config(uploaded.getvalue(), df)
+            if info.get("record_count"):
+                restored["_record_count"] = info["record_count"]
+            else:
+                restored.pop("_record_count", None)
             incomplete = [t for t in restored["targets"] if t["source"] == "Data column" and not t.get("column")]
             if incomplete:
                 raise ValueError("A saved target is missing its target column.")

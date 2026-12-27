@@ -5,7 +5,7 @@ import pandas as pd
 
 from ui.general_dashboard_charts import build_chart, chart_title, kpi_table
 from ui.general_dashboard_data import (
-    Dataset, add_record_count, alert_rule_summary, apply_filters, automatic_title,
+    Dataset, add_record_count, alert_rule_summary, apply_filters, automatic_title, available_periods, is_partial,
     default_config, evaluate_alerts, inspect_columns, kpi_result, make_chart,
     next_id, normalize, reporting_scope, statistics_table, validate_config,
 )
@@ -48,6 +48,10 @@ class DashboardIntervalTests(unittest.TestCase):
                 self.assertEqual(k["latest"], value)
                 self.assertEqual(k["target"], 10 * days)
                 self.assertEqual(kpi_table([k]).iloc[0]["Time interval"], frequency)
+                indexed = self.df.assign(Date=pd.to_datetime(self.df["Date"])).set_index("Date")
+                rule = {"Daily": "D", "Weekly": "W-SUN", "Monthly": "MS"}[frequency]
+                sales = indexed["Sales"].resample(rule).sum().tolist()
+                scores = indexed["Score"].resample(rule).mean().tolist()
                 for kind, axis, group in [
                     ("Histogram", "Time", None), ("Box", "Time", None),
                     ("Scatter", "Time", None),
@@ -58,12 +62,29 @@ class DashboardIntervalTests(unittest.TestCase):
                     trace = fig.data[0]
                     values = trace.y if kind == "Box" else trace.x
                     self.assertEqual(len(values), ds.periods().nunique())
+                    if kind == "Scatter":
+                        self.assertEqual(list(trace.y), sales)
+                        self.assertEqual(list(trace.x), scores)
+                    else:
+                        self.assertEqual(list(values), sales)
                 ch = make_chart(self.c, ["Sales"], kind="Bar", axis="Category", group="Region")
                 fig, _ = build_chart(ds, self.c, ch)
                 self.assertEqual(sum(fig.data[0].y), value)
                 self.assertIn(k["scope"], chart_title(ch, ds, self.c))
                 stats = statistics_table(ds, self.c)
                 self.assertEqual(stats.iloc[0]["Periods"], ds.periods().nunique())
+
+    def test_first_and_last_partial_periods(self):
+        self.df = self.df.iloc[1:].reset_index(drop=True)
+        for frequency in ("Weekly", "Monthly"):
+            ds = self.ds(frequency)
+            filtered, start, end = apply_filters(ds, self.c["filters"])
+            periods = available_periods(ds)
+            self.assertTrue(is_partial(ds, periods[-1]))
+            self.assertTrue(is_partial(filtered, periods[-1], start, end))
+        weekly = self.ds("Weekly")
+        self.assertFalse(is_partial(weekly, pd.Timestamp("2025-01-06")))
+        self.assertTrue(is_partial(weekly, pd.Timestamp("2025-02-24")))
 
     def test_selected_period_and_entire_range(self):
         self.c.update(period_mode="Selected period", selected_period="2025-01-10")

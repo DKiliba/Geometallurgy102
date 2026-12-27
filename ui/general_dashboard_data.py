@@ -585,6 +585,8 @@ def is_partial(ds: Dataset, period, start=None, end=None) -> bool:
     if end is not None and pd.Timestamp(end) < period_end(period, ds.frequency):
         return True
     if ds.time is not None and ds.time.notna().any():
+        if start is None and ds.time.min().normalize() > period:
+            return True
         return bool(ds.time.max().normalize() < period_end(period, ds.frequency))
     return False
 
@@ -668,6 +670,15 @@ def kpi_result(ds: Dataset, config: dict, kpi: dict, start=None, end=None,
 ALERT_COLUMNS = ["Severity", "Date", "Parameter", "Group", "Value", "Condition", "Limit", "Basis", "Message"]
 
 
+def aggregated_alert_values(ds: Dataset, col: str, agg: str, weight: str | None = None,
+                            group: str | None = None) -> pd.Series:
+    periods = ds.periods()
+    if periods is None:
+        periods = pd.Series(pd.Timestamp("1970-01-01"), index=ds.raw.index, dtype="datetime64[ns]")
+    keys = [periods] + ([ds.cat(group)] if group else [])
+    return aggregate_groups(ds, keys, col, agg, weight)
+
+
 def evaluate_alerts(ds: Dataset, config: dict) -> pd.DataFrame:
     frames = []
     for rule in config.get("alerts", []):
@@ -681,11 +692,7 @@ def evaluate_alerts(ds: Dataset, config: dict) -> pd.DataFrame:
             groups = ds.cat(group) if group else pd.Series("", index=ds.raw.index)
             basis = "Individual record"
         else:
-            periods = ds.periods()
-            if periods is None:
-                periods = pd.Series(pd.Timestamp("1970-01-01"), index=ds.raw.index, dtype="datetime64[ns]")
-            keys = [periods] + ([ds.cat(group)] if group else [])
-            agg = aggregate_groups(ds, keys, col, rule["aggregation"], rule.get("weight"))
+            agg = aggregated_alert_values(ds, col, rule["aggregation"], rule.get("weight"), group)
             if agg.empty:
                 continue
             values = pd.Series(agg.to_numpy(), dtype="float64")
@@ -750,11 +757,7 @@ def alert_rule_summary(ds: Dataset, config: dict) -> pd.DataFrame:
         col = rule["parameter"]
         basis = rule["basis"]
         if basis == "Aggregated periods":
-            periods = ds.periods()
-            if periods is None:
-                periods = pd.Series(pd.Timestamp("1970-01-01"), index=ds.raw.index, dtype="datetime64[ns]")
-            keys = [periods] + ([ds.cat(rule["group"])] if rule.get("group") else [])
-            values = aggregate_groups(ds, keys, col, rule["aggregation"], rule.get("weight"))
+            values = aggregated_alert_values(ds, col, rule["aggregation"], rule.get("weight"), rule.get("group"))
             checked = int(values.notna().sum())
             basis_text = f"{ds.frequency if ds.time is not None else 'Filtered'} {rule['aggregation'].lower()}"
         else:
