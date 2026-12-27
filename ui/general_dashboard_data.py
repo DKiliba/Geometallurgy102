@@ -101,7 +101,11 @@ def numeric(series: pd.Series) -> pd.Series:
         result = pd.Series(np.nan, index=series.index, dtype="float64")
     else:
         text = series.astype("string").str.strip()
-        # Accept conventional thousands separators and trailing percent signs.
+        # Accept currency symbols or codes, thousands separators, and trailing percent signs.
+        text = text.str.replace(
+            r"^(?P<sign>[+-]?)\s*(?:[$€£¥₹]|USD|EUR|GBP|TZS|TSh|KES|ZAR|INR|CAD|AUD)\s*(?P<amount>\d[\d,]*(?:\.\d+)?)$",
+            lambda m: m.group("sign") + m.group("amount"), regex=True,
+        )
         text = text.str.replace(r"^([+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?)$", lambda m: m.group(1).replace(",", ""), regex=True)
         text = text.str.replace(r"^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*%$", r"\1", regex=True)
         result = pd.to_numeric(text, errors="coerce").astype("float64")
@@ -143,7 +147,8 @@ def _date_like(value) -> bool:
     v = value.strip()
     return bool(re.match(
         r"^(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|"
-        r"\d{1,2}[ -][A-Za-z]{3,9}[ -,]+\d{2,4}|[A-Za-z]{3,9}[ -]\d{1,2},?[ -]\d{4}|\d{4}-\d{2}$)",
+        r"\d{1,2}[ -][A-Za-z]{3,9}[ -,]+\d{2,4}|[A-Za-z]{3,9}[ -]\d{1,2},?[ -]\d{4}|\d{4}[-/]\d{2}$|"
+        r"^(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*[ -]\d{4}$)",
         v,
     ))
 
@@ -187,7 +192,7 @@ def inspect_columns(df: pd.DataFrame) -> dict:
             numbers.append(c)
         else:
             categories.append(c)
-    preferred = [c for c in dates if any(t in ("date", "datetime", "timestamp", "time", "day", "period") for t in tokens(c))]
+    preferred = [c for c in dates if any(t in ("date", "datetime", "timestamp", "time", "day", "period", "month", "week") for t in tokens(c))]
     return {
         "dates": dates,
         "numbers": numbers,
@@ -215,6 +220,10 @@ def default_aggregation(name: str) -> str:
         "waste", "mined", "moved", "ball", "balls", "consumption", "consumed",
         "hours", "hrs", "amount", "total", "expenses", "fuel", "water", "metres",
         "meters", "drilled", "defects", "rework", "passed", "failed",
+        "orders", "visits", "visitors", "clicks", "views", "profit", "income",
+        "spend", "spending", "transactions", "purchases", "customers", "patients",
+        "admissions", "students", "employees", "hires", "shipments", "deliveries",
+        "tickets", "cases", "deaths", "records", "record", "impressions", "conversions",
     }
     if t & sum_words:
         return "Sum"
@@ -232,6 +241,10 @@ def infer_unit(name: str) -> str:
         return "kt"
     if t & {"tonnes", "tons", "tone", "tones", "tonne", "ton", "crushed"}:
         return "t"
+    for code, unit in (("usd", "USD"), ("eur", "EUR"), ("gbp", "GBP"), ("tzs", "TZS"),
+                       ("kes", "KES"), ("zar", "ZAR"), ("inr", "INR")):
+        if code in t:
+            return unit
     if "kwh" in t:
         return "kWh"
     if "mwh" in t:
@@ -535,12 +548,57 @@ def apply_filters(ds: Dataset, filters: dict) -> tuple[Dataset, object, object]:
     return ds.subset(mask), start, end
 
 
+PERIOD_MODES = ["Latest period", "Selected period", "Entire filtered range"]
+PERIOD_NOUNS = {"Daily": "day", "Weekly": "week", "Monthly": "month"}
+
+
+def available_periods(ds: Dataset) -> list:
+    if ds.time is None:
+        return []
+    return list(pd.DatetimeIndex(ds.periods().dropna().unique()).sort_values(ascending=False))
+
+
+def reporting_scope(ds: Dataset, config: dict, start=None, end=None):
+    """Return the data and date bounds used for period-focused summaries."""
+    periods = available_periods(ds)
+    mode = config.get("period_mode", "Latest period")
+    if not periods or mode == "Entire filtered range":
+        return ds, start, end, None
+    chosen = periods[0]
+    if mode == "Selected period" and config.get("selected_period"):
+        anchor = pd.Timestamp(config["selected_period"])
+        mapped = period_start(pd.Series([anchor]), ds.frequency).iloc[0]
+        if mapped in periods:
+            chosen = mapped
+    scope_start = chosen if start is None else max(chosen, pd.Timestamp(start))
+    if start is None:
+        scope_start = max(scope_start, ds.time.min().normalize())
+    last = period_end(chosen, ds.frequency)
+    limit = ds.time.max().normalize() if end is None else pd.Timestamp(end)
+    scope_end = min(last, limit)
+    return ds.subset(ds.periods() == chosen), scope_start, scope_end, chosen
+
+
+def is_partial(ds: Dataset, period, start=None, end=None) -> bool:
+    if start is not None and pd.Timestamp(start) > period:
+        return True
+    if end is not None and pd.Timestamp(end) < period_end(period, ds.frequency):
+        return True
+    if ds.time is not None and ds.time.notna().any():
+        if start is None and ds.time.min().normalize() > period:
+            return True
+        return bool(ds.time.max().normalize() < period_end(period, ds.frequency))
+    return False
+
+
 def kpi_result(ds: Dataset, config: dict, kpi: dict, start=None, end=None,
                comparison: Dataset | None = None) -> dict:
     col, agg, weight = kpi["parameter"], kpi["aggregation"], kpi.get("weight")
-    value = aggregate_value(ds, col, agg, weight)
     target = find_target(config, col)
-    target_value = target_total(ds, target, agg, weight, start, end) if kpi.get("show_target", True) else np.nan
+    scope, scope_start, scope_end, chosen = reporting_scope(ds, config, start, end)
+    value = aggregate_value(scope, col, agg, weight)
+    target_value = (target_total(scope, target, agg, weight, scope_start, scope_end)
+                    if kpi.get("show_target", True) else np.nan)
     result = {
         "label": kpi.get("label") or label(col),
         "parameter": col,
@@ -570,32 +628,35 @@ def kpi_result(ds: Dataset, config: dict, kpi: dict, start=None, end=None,
             result["status"] = "Target set"
 
     base = comparison if comparison is not None else ds
+    result["interval"] = ds.frequency if ds.time is not None else "No date column"
+    result["scope"] = "All filtered records"
     if ds.time is not None and len(ds) and ds.time.notna().any():
-        periods = ds.periods()
-        latest_period = periods.max()
+        if chosen is None:
+            series = time_series(ds, col, agg, weight).dropna()
+            count = int(ds.periods().nunique())
+            result["scope"] = "Entire filtered range"
+            result["range_detail"] = f"{count:,} {PERIOD_NOUNS[ds.frequency]}{'s' if count != 1 else ''} with data"
+            if len(series):
+                result["period_average"] = float(series.mean())
+            return result
+        latest_period = chosen
         prev = previous_period(latest_period, ds.frequency)
-        current_ds = ds.subset(periods == latest_period)
         base_periods = base.periods()
         previous_ds = base.subset(base_periods == prev)
-        latest = aggregate_value(current_ds, col, agg, weight)
+        latest = value
         previous = aggregate_value(previous_ds, col, agg, weight)
         result["latest"], result["previous"] = latest, previous
-        partial = False
-        if start is not None and pd.Timestamp(start) > latest_period:
-            partial = True
-        if end is not None and pd.Timestamp(end) < period_end(latest_period, ds.frequency):
-            partial = True
-        if ds.time.max().normalize() < period_end(latest_period, ds.frequency):
-            partial = True
-        text = f"{period_label(latest_period, ds.frequency)} vs previous { {'Daily':'day','Weekly':'week','Monthly':'month'}[ds.frequency] }"
+        partial = is_partial(ds, latest_period, start, end)
+        text = f"{period_label(latest_period, ds.frequency)} vs previous {PERIOD_NOUNS[ds.frequency]}"
         if partial:
             text += " (partial period)"
         result["comparison"] = text
+        result["scope"] = period_label(latest_period, ds.frequency)
         if ds.frequency == "Monthly":
             result["comparison_period"] = latest_period.strftime("%b %Y")
             result["comparison_previous"] = prev.strftime("%b %Y")
         elif ds.frequency == "Weekly":
-            result["comparison_period"] = "Week of " + latest_period.strftime("%d %b")
+            result["comparison_period"] = "Week of " + latest_period.strftime("%d %b %Y")
             result["comparison_previous"] = "week of " + prev.strftime("%d %b")
         else:
             result["comparison_period"] = latest_period.strftime("%d %b %Y")
@@ -607,6 +668,15 @@ def kpi_result(ds: Dataset, config: dict, kpi: dict, start=None, end=None,
 
 
 ALERT_COLUMNS = ["Severity", "Date", "Parameter", "Group", "Value", "Condition", "Limit", "Basis", "Message"]
+
+
+def aggregated_alert_values(ds: Dataset, col: str, agg: str, weight: str | None = None,
+                            group: str | None = None) -> pd.Series:
+    periods = ds.periods()
+    if periods is None:
+        periods = pd.Series(pd.Timestamp("1970-01-01"), index=ds.raw.index, dtype="datetime64[ns]")
+    keys = [periods] + ([ds.cat(group)] if group else [])
+    return aggregate_groups(ds, keys, col, agg, weight)
 
 
 def evaluate_alerts(ds: Dataset, config: dict) -> pd.DataFrame:
@@ -622,11 +692,7 @@ def evaluate_alerts(ds: Dataset, config: dict) -> pd.DataFrame:
             groups = ds.cat(group) if group else pd.Series("", index=ds.raw.index)
             basis = "Individual record"
         else:
-            periods = ds.periods()
-            if periods is None:
-                continue
-            keys = [periods] + ([ds.cat(group)] if group else [])
-            agg = aggregate_groups(ds, keys, col, rule["aggregation"], rule.get("weight"))
+            agg = aggregated_alert_values(ds, col, rule["aggregation"], rule.get("weight"), group)
             if agg.empty:
                 continue
             values = pd.Series(agg.to_numpy(), dtype="float64")
@@ -636,7 +702,7 @@ def evaluate_alerts(ds: Dataset, config: dict) -> pd.DataFrame:
             else:
                 dates = pd.Series(agg.index)
                 groups = pd.Series("", index=values.index)
-            basis = f"{ds.frequency} {rule['aggregation'].lower()}"
+            basis = f"{ds.frequency if ds.time is not None else 'Filtered'} {rule['aggregation'].lower()}"
         threshold = float(rule["threshold"])
         op = rule["operator"]
         if op == "Below":
@@ -683,6 +749,37 @@ def evaluate_alerts(ds: Dataset, config: dict) -> pd.DataFrame:
     return out.reset_index(drop=True)
 
 
+def alert_rule_summary(ds: Dataset, config: dict) -> pd.DataFrame:
+    """Show the evaluation result of every rule, including rules that did not trigger."""
+    rows = []
+    symbols = {"Below": "<", "Above": ">", "At or below": "≤", "At or above": "≥"}
+    for rule in config.get("alerts", []):
+        col = rule["parameter"]
+        basis = rule["basis"]
+        if basis == "Aggregated periods":
+            values = aggregated_alert_values(ds, col, rule["aggregation"], rule.get("weight"), rule.get("group"))
+            checked = int(values.notna().sum())
+            basis_text = f"{ds.frequency if ds.time is not None else 'Filtered'} {rule['aggregation'].lower()}"
+        else:
+            checked = int(ds.num(col).notna().sum())
+            basis_text = "Individual records"
+        if not rule.get("enabled", True):
+            triggered, status, checked = 0, "Disabled", 0
+        else:
+            triggered = len(evaluate_alerts(ds, {"alerts": [rule]}))
+            status = "Triggered" if triggered else ("Not triggered" if checked else "No values to check")
+        rows.append({
+            "Parameter": label(col),
+            "Condition": f"{symbols[rule['operator']]} {fmt(rule['threshold'])}",
+            "Severity": rule["severity"],
+            "Basis": basis_text,
+            "Checked": checked,
+            "Triggered": triggered,
+            "Status": status,
+        })
+    return pd.DataFrame(rows, columns=["Parameter", "Condition", "Basis", "Severity", "Checked", "Triggered", "Status"])
+
+
 def make_kpi(config: dict, col: str) -> dict:
     agg = default_aggregation(col)
     return {
@@ -723,7 +820,113 @@ def next_id(config: dict) -> int:
     return config["next_id"]
 
 
-def default_config(df: pd.DataFrame, info: dict | None = None) -> dict:
+RECORD_COUNT = "Record count"
+
+TITLE_DOMAINS = [
+    ("Mining and processing", {"ore", "ore1", "ore2", "ore3", "ore4", "mining", "mine", "mined", "gold",
+                               "copper", "crushed", "milled", "tonnes", "tons", "tph", "sag", "drilled",
+                               "mineral", "geomet", "tailings", "throughput"}),
+    ("Healthcare", {"patient", "patients", "diagnosis", "hospital", "clinical", "treatment",
+                    "admission", "admissions", "disease", "medical", "doctor"}),
+    ("Education", {"student", "students", "gradebook", "school", "course", "courses", "exam",
+                   "teacher", "attendance", "gpa", "classroom"}),
+    ("Workforce", {"employee", "employees", "salary", "salaries", "hiring", "hires", "headcount",
+                   "turnover", "recruitment", "workforce", "payroll"}),
+    ("Sales and revenue", {"sales", "revenue", "orders", "order", "purchase", "purchases",
+                           "customer", "customers", "retail", "store", "stores", "ecommerce"}),
+    ("Financial", {"profit", "expense", "expenses", "income", "invoice", "invoices", "balance",
+                   "budget", "cash", "payment", "payments", "assets", "liabilities", "finance", "financial"}),
+    ("Marketing", {"clicks", "impressions", "campaign", "campaigns", "leads", "conversions",
+                   "visitors", "traffic", "ctr", "subscribers"}),
+    ("Inventory and logistics", {"inventory", "stock", "warehouse", "shipment", "shipments",
+                                 "delivery", "deliveries", "supplier", "suppliers", "sku", "logistics"}),
+    ("Manufacturing", {"manufacturing", "defects", "machine", "machines", "assembly", "factory",
+                       "production", "downtime", "rework", "equipment"}),
+    ("Agriculture and environment", {"crop", "crops", "rainfall", "harvest", "farm", "soil",
+                                     "emissions", "weather", "humidity", "precipitation"}),
+    ("Energy", {"electricity", "kwh", "mwh", "solar", "wind", "fuel", "energy", "consumption"}),
+]
+
+
+def _pretty(name) -> str:
+    text = re.sub(r"[_\-]+", " ", str(name)).strip()
+    text = re.sub(r"\s+", " ", text)
+    if text.islower() or text.isupper():
+        text = text.lower().capitalize()
+    return text
+
+
+def add_record_count(df: pd.DataFrame, info: dict) -> tuple[pd.DataFrame, dict]:
+    """Give categorical or date-only datasets a measurable value by counting records."""
+    if info["numbers"] or len(df.columns) == 0:
+        return df, info
+    name = RECORD_COUNT
+    i = 2
+    while name in df.columns:
+        name = f"{RECORD_COUNT} ({i})"
+        i += 1
+    out = df.copy(deep=False)
+    out[name] = 1.0
+    updated = dict(info)
+    updated["numbers"] = [name]
+    updated["record_count"] = name
+    return out, updated
+
+
+def automatic_title(df: pd.DataFrame, config: dict | None = None, filename: str | None = None) -> str:
+    """Infer a descriptive title from the dataset columns, measurements, and file name."""
+    config = config or {}
+    columns = [c for c in df.columns if c != config.get("_record_count")]
+    if config.get("parameters"):
+        relevant = list(dict.fromkeys(list(config.get("parameters", [])) + list(config.get("groups", []))))
+        relevant = [c for c in relevant if c in df.columns and c != config.get("_record_count")]
+    else:
+        relevant = columns
+    # Include category names because they often identify the subject of the data.
+    relevant = list(dict.fromkeys(relevant + [c for c in columns if c not in relevant]))
+
+    stem = ""
+    if filename:
+        stem = re.split(r"[/\\]", str(filename))[-1]
+        stem = re.sub(r"\.(csv|xlsx|xls)$", "", stem, flags=re.I)
+        stem = re.sub(r"[_\-]+", " ", stem)
+        stem = re.sub(r"\b(19|20)\d{6}\b|\b(19|20)\d{2}[ ]?\d{2}[ ]?\d{2}\b", " ", stem)
+        stem = re.sub(r"\s+", " ", stem).strip()
+
+    def scores(names):
+        result = []
+        for order, (domain, words) in enumerate(TITLE_DOMAINS):
+            score = sum(1 for n in names if set(tokens(n)) & words)
+            result.append((score, -order, domain))
+        return max(result)
+
+    score, _, domain = scores(relevant)
+    file_score, _, file_domain = scores([stem]) if stem else (0, 0, "")
+    generic = {"", "data", "dataset", "upload", "uploaded", "file", "export", "book", "sheet",
+               "sheet1", "untitled", "test", "sample", "download", "output", "final", "new"}
+    meaningful_file = stem.lower() not in generic and not stem.replace(" ", "").isdigit()
+
+    if score:
+        title = f"{domain} dashboard"
+    elif file_score:
+        title = f"{_pretty(stem)} dashboard"
+    else:
+        primary = [c for c in (config.get("parameters") or []) if c != config.get("_record_count")]
+        primary = [k["parameter"] for k in config.get("kpis", []) if k["parameter"] != config.get("_record_count")] or primary
+        if not primary:
+            primary = list(config.get("groups") or []) or [c for c in columns if c != config.get("date")]
+        if primary:
+            names = [_pretty(c) for c in primary[:2]]
+            title = " and ".join(names) + " dashboard"
+        elif meaningful_file:
+            title = f"{_pretty(stem)} dashboard"
+        else:
+            title = "Data dashboard"
+    title = re.sub(r"\bdashboard dashboard$", "dashboard", title, flags=re.I)
+    return title[:120]
+
+
+def default_config(df: pd.DataFrame, info: dict | None = None, filename: str | None = None) -> dict:
     info = info or inspect_columns(df)
     date = info["default_date"]
     numbers = [c for c in info["numbers"] if c != date]
@@ -769,7 +972,10 @@ def default_config(df: pd.DataFrame, info: dict | None = None) -> dict:
     config = {
         "version": 1,
         "next_id": 0,
-        "title": "Operations performance dashboard",
+        "title": "Data dashboard",
+        "title_mode": "Automatic",
+        "period_mode": "Latest period",
+        "selected_period": None,
         "date": date,
         "date_format": "Auto",
         "frequency": frequency,
@@ -790,6 +996,7 @@ def default_config(df: pd.DataFrame, info: dict | None = None) -> dict:
             k["direction"] = "Lower is better"
         config["kpis"].append(k)
 
+    config["title"] = automatic_title(df, config, filename)
     if not candidates:
         return config
 
@@ -842,6 +1049,7 @@ def default_config(df: pd.DataFrame, info: dict | None = None) -> dict:
             add([c], "Histogram")
         if len(candidates) >= 2:
             add([candidates[1]], "Scatter", x=candidates[0])
+    config["title"] = automatic_title(df, config, filename)
     return config
 
 
@@ -913,6 +1121,23 @@ def validate_config(payload, df: pd.DataFrame) -> dict:
         require(len(set(value)) == len(value), f"Duplicate columns in {field}.")
 
     text(c.get("title"), "title", 120)
+    if "title_mode" not in c:
+        legacy = c["title"].strip()
+        c["title_mode"] = "Automatic" if legacy in ("", "Operations performance dashboard") else "Custom"
+    choice(c["title_mode"], ["Automatic", "Custom"], "title mode")
+    if c["title_mode"] == "Custom" and not c["title"].strip():
+        c["title_mode"] = "Automatic"
+
+    c.setdefault("period_mode", "Latest period")
+    c.setdefault("selected_period", None)
+    choice(c["period_mode"], PERIOD_MODES, "reporting period")
+    if c["selected_period"] is not None:
+        try:
+            dt.date.fromisoformat(c["selected_period"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Invalid selected reporting period.") from exc
+    if c["period_mode"] == "Selected period" and c["selected_period"] is None:
+        raise ValueError("Select a reporting period.")
     col(c.get("date"), optional=True)
     choice(c.get("date_format"), DATE_FORMATS, "date format")
     choice(c.get("frequency"), FREQUENCIES, "frequency")
@@ -1091,3 +1316,64 @@ def _parameter_weight(config: dict, p: str):
         if p in ch["parameters"]:
             return ch.get("weight")
     return None
+
+
+def period_values(ds: Dataset, col: str, agg: str, weight: str | None = None,
+                  group: str | None = None, category: str | None = None) -> pd.Series:
+    """Values used by distributions: one per observed period, or one per undated record."""
+    if ds.time is None:
+        values = ds.num(col)
+        if group is not None and category is not None:
+            values = values[ds.cat(group) == category]
+        return values.dropna()
+    periods = ds.periods()
+    mask = periods.notna()
+    if group is not None and category is not None:
+        mask &= ds.cat(group) == category
+    sub = ds if bool(mask.all()) else ds.subset(mask)
+    return aggregate_groups(sub, [sub.periods()], col, agg, weight).dropna()
+
+
+def statistics_table(ds: Dataset, config: dict) -> pd.DataFrame:
+    rows = []
+    for p in config["parameters"]:
+        agg = _parameter_aggregation(config, p)
+        weight = _parameter_weight(config, p)
+        values = period_values(ds, p, agg, weight)
+        rows.append({
+            "Parameter": label(p),
+            "Aggregation": agg if ds.time is not None else "Individual records",
+            "Periods" if ds.time is not None else "Values": int(len(values)),
+            "Mean": float(values.mean()) if len(values) else np.nan,
+            "Median": float(values.median()) if len(values) else np.nan,
+            "Std. deviation": float(values.std()) if len(values) > 1 else np.nan,
+            "Min": float(values.min()) if len(values) else np.nan,
+            "Max": float(values.max()) if len(values) else np.nan,
+        })
+    return pd.DataFrame(rows, columns=[
+        "Parameter", "Aggregation", "Periods" if ds.time is not None else "Values",
+        "Mean", "Median", "Std. deviation", "Min", "Max",
+    ])
+
+
+def breakdown_table(ds: Dataset, config: dict, group: str, params: list[str],
+                    agg_choice: str = "Automatic") -> pd.DataFrame:
+    cats = ds.cat(group)
+    table = pd.DataFrame({"Records": cats.value_counts()})
+    for p in params:
+        agg = _parameter_aggregation(config, p) if agg_choice == "Automatic" else agg_choice
+        weight = _parameter_weight(config, p) if agg_choice == "Automatic" else None
+        name = f"{label(p)} ({agg})"
+        while name in table.columns:
+            name += " "
+        table[name] = aggregate_groups(ds, [cats], p, agg, weight)
+    table = table.reset_index()
+    table.columns = [label(group)] + list(table.columns[1:])
+    return table
+
+
+def source_records(ds: Dataset, config: dict) -> pd.DataFrame:
+    derived = config.get("_record_count")
+    if derived and derived in ds.raw.columns:
+        return ds.raw.drop(columns=[derived])
+    return ds.raw

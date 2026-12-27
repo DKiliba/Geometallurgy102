@@ -21,7 +21,10 @@ from ui.general_dashboard_data import (
     TARGET_BASES, TARGET_SOURCES, TRENDS, Dataset, aggregate_groups, apply_filters,
     default_aggregation, default_config, evaluate_alerts, finite, fmt, inspect_columns,
     kpi_result, label, make_chart, make_kpi, next_id, normalize, reconcile_config,
-    summary_table, validate_config,
+    summary_table, validate_config, add_record_count, alert_rule_summary, automatic_title,
+    aggregated_alert_values, available_periods, breakdown_table, is_partial, period_label, period_start, reporting_scope,
+    source_records, statistics_table, PERIOD_NOUNS, period_values,
+    _parameter_aggregation, _parameter_weight,
 )
 
 class _StableWidgets:
@@ -287,9 +290,9 @@ def _css():
 .main:has(.gd-root) [data-testid="stTooltipIcon"] svg,
 .main:has(.gd-root) [data-testid="tooltipHoverTarget"] svg {color:#c0cede !important;fill:none !important;stroke:#c0cede !important;}
 .main:has(.gd-root) input, .main:has(.gd-root) select {color-scheme:dark;}
-body:has(.gd-root) [data-baseweb="popover"] [role="option"][aria-selected="true"] {
+body:has(.gd-root):has(.main [data-testid="stSelectbox"] input[aria-expanded="true"]) [data-baseweb="popover"] [role="option"][aria-selected="true"] {
  background:#b5ddf2 !important;font-weight:700 !important;box-shadow:inset 4px 0 0 #155da3;}
-body:has(.gd-root) [data-baseweb="popover"] [role="option"][aria-selected="true"]::after {
+body:has(.gd-root):has(.main [data-testid="stSelectbox"] input[aria-expanded="true"]) [data-baseweb="popover"] [role="option"][aria-selected="true"]::after {
  content:"✓";margin-left:auto;padding-left:12px;color:#000 !important;-webkit-text-fill-color:#000 !important;}
 body:has(.gd-root) [data-baseweb="calendar"] [role="gridcell"][aria-label^="Selected"] {
  background:#155da3 !important;border-radius:50%;font-weight:700 !important;}
@@ -456,6 +459,7 @@ def _prepare(source: pd.DataFrame):
         return cached[1], cached[2]
     df = normalize(source)
     info = inspect_columns(df)
+    df, info = add_record_count(df, info)
     st.session_state["gd_prepared"] = (fingerprint, df, info)
     st.session_state.pop("gd_dataset", None)
     return df, info
@@ -488,7 +492,8 @@ def _filters(ds: Dataset, config: dict):
     f = config["filters"]
     errors = []
     if ds.time is not None:
-        a, b = st.columns([1.1, 1.4])
+        a, b, period_column = st.columns([1.7, 1, 1.25])
+        period_slot = period_column.empty()
         with a:
             frequency = st.radio("Time interval", FREQUENCIES, index=FREQUENCIES.index(config["frequency"]),
                                  horizontal=True, key=_key("frequency"))
@@ -544,7 +549,7 @@ def _filters(ds: Dataset, config: dict):
                         if len(counts) > 1000:
                             st.caption(f"{label(g)}: the 1,000 most frequent values are available.")
         else:
-            st.caption("Map grouping columns under Configure → Columns and layout to filter by plant, line, shift, or another category.")
+            st.caption("Map grouping columns under Configure → Columns and layout to filter by region, department, product, or another category.")
 
         remove = None
         for r in f["numeric"]:
@@ -586,7 +591,109 @@ def _filters(ds: Dataset, config: dict):
                 config["filters"] = {"range": "All data", "start": None, "end": None, "groups": {}, "numeric": []}
                 _bump()
                 st.rerun()
+    if ds.time is not None:
+        current_ds = ds
+        if ds.frequency != config["frequency"]:
+            current_ds = Dataset(raw=ds.raw, time=ds.time, frequency=config["frequency"], cache=dict(ds.cache))
+        with period_slot.container():
+            _reporting_control(current_ds, config)
+    else:
+        _reporting_control(ds, config)
     return errors
+
+
+def _reporting_control(ds: Dataset, config: dict):
+    if ds.time is None:
+        st.caption("This dataset has no date column, so the dashboard summarizes all filtered records. Map a date column under Configure → Columns and layout to use daily, weekly, or monthly intervals.")
+        return
+    try:
+        filtered, _, _ = apply_filters(ds, config["filters"])
+    except (ValueError, TypeError):
+        filtered = ds
+    periods = available_periods(filtered)
+    mode = config.get("period_mode", "Latest period")
+    latest = "__latest__"
+    entire = "__entire__"
+    dates = [p.strftime("%Y-%m-%d") for p in periods]
+    options = [latest, entire] + dates[1:]
+
+    current = latest
+    if mode == "Entire filtered range":
+        current = entire
+    elif mode == "Selected period" and periods:
+        _, _, _, chosen = reporting_scope(filtered, config)
+        current = chosen.strftime("%Y-%m-%d")
+        if current == dates[0]:
+            current = latest
+
+    noun = PERIOD_NOUNS[ds.frequency]
+
+    fallback = mode == "Selected period" and bool(periods) and current == latest and (
+        period_start(pd.Series([pd.Timestamp(config["selected_period"])]), ds.frequency).iloc[0] not in periods
+    )
+
+    def display(v):
+        if v == latest:
+            if fallback:
+                return f"Latest {noun} — {period_label(periods[0], ds.frequency)} (selected {noun} unavailable)"
+            return f"Latest {noun}" + (f" — {period_label(periods[0], ds.frequency)}" if periods else "")
+        if v == entire:
+            return "Entire filtered range"
+        return period_label(pd.Timestamp(v), ds.frequency)
+
+    # The options change with the interval; keep the selected meaning in the dashboard configuration.
+    key = _key(f"reporting_{ds.frequency}")
+
+    def changed():
+        selected = _streamlit.session_state.get(key)
+        c = _streamlit.session_state[STATE]
+        if selected == latest:
+            c["period_mode"], c["selected_period"] = "Latest period", None
+        elif selected == entire:
+            c["period_mode"], c["selected_period"] = "Entire filtered range", None
+        elif selected is not None:
+            c["period_mode"], c["selected_period"] = "Selected period", selected
+
+    if key in st.session_state and st.session_state[key] != current:
+        st.session_state[key] = current
+    st.selectbox(
+        "Reporting period", options, index=options.index(current), format_func=display, key=key,
+        on_change=changed,
+        help="KPI cards, targets, category comparisons, and alerts use this period. Trend charts, distributions, and period statistics show the filtered date range grouped by the selected time interval.",
+    )
+
+
+def _title_editor(df, config):
+    auto = automatic_title(df, config, st.session_state.get("uploaded_filename"))
+    with st.expander("Edit dashboard title", expanded=False):
+        current = auto if config.get("title_mode", "Custom") == "Automatic" else config["title"]
+        key = _key("dashboard_title")
+
+        def changed():
+            value = _streamlit.session_state.get(key, "").strip()
+            c = _streamlit.session_state[STATE]
+            if not value:
+                c["title_mode"] = "Automatic"
+            else:
+                c["title_mode"] = "Custom"
+                c["title"] = value[:120]
+
+        if key in st.session_state and st.session_state[key] != current:
+            st.session_state[key] = current
+        st.text_input(
+            "Dashboard title", value=current, key=key, max_chars=120, on_change=changed,
+            help="Enter a custom title and press Enter. Clear the field to use the automatic title.",
+        )
+        if config.get("title_mode") == "Automatic":
+            st.caption("The title is generated automatically from your data.")
+        else:
+            st.caption(f"Custom title. Automatic title: {auto}")
+        if st.button("Restore automatic title", key=_key("restore_title"),
+                     disabled=config.get("title_mode") == "Automatic"):
+            config["title_mode"] = "Automatic"
+            config["title"] = auto
+            _bump()
+            st.rerun()
 
 
 def _filter_description(config, start, end):
@@ -620,7 +727,7 @@ def _compute_kpis(full, filtered, config, start, end):
 
 
 def _render_chart(ds, config, ch, start, end):
-    title = chart_title(ch, ds)
+    title = chart_title(ch, ds, config)
     st.markdown(f'<div class="gd-chart-title">{esc(title)}</div>', unsafe_allow_html=True)
     try:
         fig, notes = build_chart(ds, config, ch, start, end)
@@ -671,7 +778,21 @@ def _chart_grid(ds, config, start, end):
     flush()
 
 
+def _scope_label(ds, config):
+    if ds.time is None:
+        return "All filtered records"
+    _, _, _, chosen = reporting_scope(ds, config)
+    if chosen is None:
+        return "Entire filtered range"
+    return f"{ds.frequency} · {period_label(chosen, ds.frequency)}"
+
+
 def _overview(ds, config, kpis, alerts, start, end):
+    scope, _, _, chosen = reporting_scope(ds, config, start, end)
+    label_scope = _scope_label(ds, config)
+    _section("Key performance indicators", label_scope)
+    if chosen is not None and is_partial(ds, chosen, start, end):
+        st.caption(f"{period_label(chosen, ds.frequency)} is a partial period. Its values and quantity targets cover only the dates included in the filtered data. Choose another reporting period above to view a complete period.")
     if kpis:
         st.markdown('<div class="gd-kpis">' + "".join(kpi_html(k) for k in kpis) + "</div>",
                     unsafe_allow_html=True)
@@ -680,69 +801,76 @@ def _overview(ds, config, kpis, alerts, start, end):
 
     targets = [k for k in kpis if finite(k["target"])]
     if targets:
-        _section("Target performance", "Filtered selection compared with user-defined targets")
+        _section("Target performance", label_scope)
         _table(kpi_table(targets)[["KPI", "Unit", "Value", "Target", "Variance", "Attainment (%)", "Status"]])
 
     _section("Performance trends and comparisons",
-             f"{ds.frequency} intervals · weeks start on Monday" if ds.time is not None else "Grouped by the selected categories")
+             f"{ds.frequency} intervals across the filtered date range · weeks start on Monday"
+             if ds.time is not None else "Grouped by the selected categories")
     _chart_grid(ds, config, start, end)
 
-    _section("Threshold alerts", f"{len(alerts):,} triggered" if config["alerts"] else "No rules defined")
+    _section("Threshold alerts", f"{label_scope} · {len(alerts):,} triggered" if config["alerts"] else "No rules defined")
     if not config["alerts"]:
         _empty("No alert rules defined", "Add upper or lower limits under Configure → Alert rules.")
+    elif not any(a.get("enabled", True) for a in config["alerts"]):
+        _empty("All alert rules are disabled", "Enable a rule under Configure → Alert rules to check for threshold breaches.")
     elif alerts.empty:
-        _empty("All checked values are within limits", "No enabled alert rule was triggered by the filtered data.")
+        _empty("No alerts triggered", "No enabled alert rule was triggered for the reporting period.")
     else:
-        _table(alerts[["Severity", "Date", "Parameter", "Group", "Value", "Condition", "Message"]], limit=5)
+        _table(alerts[["Severity", "Date", "Parameter", "Group", "Value", "Condition", "Basis", "Message"]], limit=5)
         if len(alerts) > 5:
             st.caption("Open Alerts to review all triggered alerts.")
 
 
+def _breakdown_state(config):
+    state = st.session_state.setdefault("gd_breakdown", {})
+    if config["groups"] and state.get("group") not in config["groups"]:
+        state["group"] = config["groups"][0]
+    state["parameters"] = [p for p in state.get("parameters", []) if p in config["parameters"]]
+    if not state["parameters"]:
+        state["parameters"] = [k["parameter"] for k in config["kpis"][:4]] or config["parameters"][:4]
+    state.setdefault("aggregation", "Automatic")
+    return state
+
+
 def _breakdown(ds, config, start, end):
+    scope, _, _, _ = reporting_scope(ds, config, start, end)
+    label_scope = _scope_label(ds, config)
     if config["groups"] and config["parameters"]:
-        _section("Group comparison", "Compare performance across plants, lines, shifts, or other uploaded groups")
+        _section("Group comparison", label_scope)
         c1, c2, c3 = st.columns([1, 2, 1])
-        state = st.session_state.setdefault("gd_breakdown", {})
-        if state.get("group") not in config["groups"]:
-            state["group"] = config["groups"][0]
-        state["parameters"] = [p for p in state.get("parameters", []) if p in config["parameters"]]
-        if not state["parameters"]:
-            state["parameters"] = [k["parameter"] for k in config["kpis"][:4]] or config["parameters"][:4]
+        state = _breakdown_state(config)
         with c1:
             group = _select("Group by", config["groups"], state, "group", "bd_group")
         with c2:
             params = _multi("Parameters", config["parameters"], state, "parameters", "bd_params", max_selections=12)
         with c3:
-            if "aggregation" not in state:
-                state["aggregation"] = "Automatic"
             agg_choice = _select("Aggregation", ["Automatic"] + [a for a in AGGREGATIONS if a != "Weighted mean"],
                                  state, "aggregation", "bd_agg")
-        cats = ds.cat(group)
-        counts = cats.value_counts()
-        table = pd.DataFrame({"Records": counts})
-        for p in params:
-            agg = default_aggregation(p) if agg_choice == "Automatic" else agg_choice
-            name = f"{label(p)} ({agg})"
-            while name in table.columns:
-                name += " "
-            table[name] = aggregate_groups(ds, [cats], p, agg)
-        table = table.reset_index().rename(columns={"index": label(group)})
-        table.columns = [label(group)] + list(table.columns[1:])
-        _table(table, limit=100)
+        _table(breakdown_table(scope, config, group, params, agg_choice), limit=100)
     else:
         _empty("No grouping columns mapped",
-               "Map grouping columns under Configure → Columns and layout to compare plants, production lines, shifts, or other categories.")
+               "Map grouping columns under Configure → Columns and layout to compare categories such as regions, departments, or products.")
 
-    _section("Aggregated data", f"{ds.frequency} summary" if ds.time is not None else "Summary of filtered records")
+    if ds.time is not None:
+        _section(f"{ds.frequency} statistics", "Statistics of the aggregated periods across the filtered date range")
+    else:
+        _section("Statistics", "Statistics of all filtered records")
+    _table(statistics_table(ds, config), limit=100)
+
+    _section("Aggregated data", f"{ds.frequency} summary across the filtered date range"
+             if ds.time is not None else "Summary of filtered records")
     _table(summary_table(ds, config, start, end), limit=100)
-    _section("Filtered records", f"{len(ds):,} records")
-    _table(ds.raw.head(100), limit=100)
-    if len(ds) > 100:
-        st.caption(f"Showing the first 100 of {len(ds):,} filtered records.")
+    records = source_records(scope, config)
+    _section("Filtered records", f"{label_scope} · {len(records):,} records")
+    _table(records.head(100), limit=100)
+    if len(records) > 100:
+        st.caption(f"Showing the first 100 of {len(records):,} filtered records.")
 
 
-def _alerts_view(config, alerts):
-    _section("Threshold alerts", "Calculated from the filtered uploaded data")
+def _alerts_view(config, alerts, ds=None):
+    label_scope = _scope_label(ds, config) if ds is not None else "Filtered uploaded data"
+    _section("Threshold alerts", label_scope)
     if not config["alerts"]:
         _empty("No alert rules defined", "Add upper or lower limits under Configure → Alert rules.")
         if st.button("Define alert rules", key=_key("define_alerts")):
@@ -760,21 +888,29 @@ def _alerts_view(config, alerts):
             f'<div class="gd-kpi-value">{count:,}</div></div>'
         )
     st.markdown('<div class="gd-kpis">' + "".join(cards) + "</div>", unsafe_allow_html=True)
+    if ds is not None:
+        scope, _, _, _ = reporting_scope(ds, config)
+        _section("Alert rule results", label_scope)
+        _table(alert_rule_summary(scope, config))
+        if any(a.get("enabled", True) and a["basis"] == "Individual records" for a in config["alerts"]):
+            st.caption("Rules that evaluate individual records check each uploaded row. Change a rule to Aggregated periods under Configure → Alert rules to evaluate daily, weekly, or monthly values.")
     severity = st.multiselect("Show severity", SEVERITIES, default=SEVERITIES, key=_key("alert_severity"))
     shown = alerts[alerts["Severity"].isin(severity)] if not alerts.empty else alerts
     if shown.empty:
-        _empty("No alerts to display", "No alerts match the current filters and severity selection.")
+        _empty("No alerts to display", "No alerts match the current reporting period, filters, and severity selection.")
     else:
         _table(shown, limit=200)
-    st.download_button("Download alerts (CSV)", data=csv_bytes(shown), file_name="danalytica-alerts.csv",
+    suffix = f"-{ds.frequency.lower()}" if ds is not None and ds.time is not None else ""
+    st.download_button("Download alerts (CSV)", data=csv_bytes(shown), file_name=f"danalytica-alerts{suffix}.csv",
                        mime="text/csv", key=_key("download_alerts"), disabled=shown.empty)
+
 
 
 def _weight(obj, config, key):
     if obj.get("aggregation") == "Weighted mean":
         _select("Weight column", config["parameters"], obj, "weight", key, optional=True,
                 none_label="Select a weight column",
-                help="For example, weight gold grade or recovery by processed tonnes. Only positive weights are used.")
+                help="For example, weight prices by units sold or grades by processed quantity. Only positive weights are used.")
         if obj.get("weight") is None:
             st.warning("Select a weight column to calculate the weighted mean.")
 
@@ -824,7 +960,6 @@ def _added(config, collection, item):
 
 
 def _configure_mapping(df, info, config):
-    _text("Dashboard title", config, "title", "title", max_chars=120)
     c1, c2 = st.columns(2)
     with c1:
         date_options = list(dict.fromkeys(info["dates"] + [
@@ -856,7 +991,7 @@ def _configure_mapping(df, info, config):
     new_groups = st.multiselect(
         "Grouping columns", group_options, default=groups_default, format_func=label,
         key=_key("map_groups"),
-        help="For example: site, plant, production line, shift, ore type, or machine.",
+        help="For example: region, department, product, site, or category.",
     )
     _select("Charts per row", [1, 2, 3], config, "columns", "layout_columns", format_func=str)
 
@@ -871,6 +1006,8 @@ def _configure_mapping(df, info, config):
         params, groups = set(new_params), set(new_groups)
         if c["date"] != new_date or c["date_format"] != new_format:
             c["filters"].update({"range": "All data", "start": None, "end": None})
+            if c.get("period_mode") == "Selected period":
+                c["period_mode"], c["selected_period"] = "Latest period", None
         c["date"], c["date_format"] = new_date, new_format
         c["parameters"], c["groups"] = list(new_params), list(new_groups)
         c["kpis"] = [k for k in c["kpis"] if k["parameter"] in params]
@@ -1056,7 +1193,7 @@ def _configure_targets(ds, config):
         with c4:
             _select("Target basis", TARGET_BASES, t, "basis", f"t_basis_{rid}")
         if t["basis"] == "Constant level":
-            st.caption("Use a constant level for recovery, grade, throughput, power, or other rates and averages.")
+            st.caption("Use a constant level for percentages, prices, scores, or other rates and averages.")
         else:
             st.caption("Quantity targets apply to summed values. They cover every calendar day in the selected range, including days without uploaded records. Weekly and monthly targets are distributed evenly across calendar days.")
     if st.button("Remove target", key=_key(f"t_remove_{rid}")):
@@ -1070,12 +1207,17 @@ def _configure_alerts(ds, config):
     st.caption("Alerts flag uploaded records or aggregated periods that cross limits you define. They do not send external notifications.")
     if st.button("Add alert rule", key=_key("add_alert"), disabled=not params or len(config["alerts"]) >= MAX_RULES):
         p = config["kpis"][0]["parameter"] if config["kpis"] else params[0]
-        upper = ds.num(p).quantile(0.95)
+        agg = _parameter_aggregation(config, p)
+        weight = _parameter_weight(config, p)
+        if agg == "Weighted mean" and weight is None:
+            agg = default_aggregation(p)
+        values = period_values(ds, p, agg, weight) if ds.time is not None else ds.num(p)
+        upper = values.quantile(0.95) if len(values) else np.nan
         _added(config, "alerts", {
             "id": next_id(config), "parameter": p, "operator": "Above",
             "threshold": float(round(upper, 4)) if finite(upper) else 0.0,
-            "severity": "Warning", "basis": "Individual records",
-            "aggregation": default_aggregation(p), "weight": None, "group": None,
+            "severity": "Warning", "basis": "Aggregated periods" if ds.time is not None else "Individual records",
+            "aggregation": agg, "weight": weight if agg == "Weighted mean" else None, "group": None,
             "message": "", "enabled": True,
         })
     index, a = _edit_selection(config, "alerts", "Alert rule to edit",
@@ -1086,7 +1228,18 @@ def _configure_alerts(ds, config):
     rid = a["id"]
     c1, c2, c3 = st.columns(3)
     with c1:
-        _select("Alert parameter", params, a, "parameter", f"a_p_{rid}")
+        old_parameter = a["parameter"]
+        p = _select("Alert parameter", params, a, "parameter", f"a_p_{rid}")
+        if p != old_parameter:
+            agg = default_aggregation(p)
+            values = (aggregated_alert_values(ds, p, agg, group=a.get("group")).dropna()
+                      if a["basis"] == "Aggregated periods" else ds.num(p))
+            q = 0.05 if a["operator"] in ("Below", "At or below") else 0.95
+            initial = values.quantile(q) if len(values) else np.nan
+            a.update(aggregation=agg, weight=None,
+                     threshold=float(round(initial, 4)) if finite(initial) else 0.0)
+            _bump()
+            st.rerun()
     with c2:
         _select("Condition", OPERATORS, a, "operator", f"a_op_{rid}")
     with c3:
@@ -1095,16 +1248,20 @@ def _configure_alerts(ds, config):
     with c4:
         _select("Severity", SEVERITIES, a, "severity", f"a_sev_{rid}")
     with c5:
-        bases = ALERT_BASES if config["date"] else ["Individual records"]
-        if a["basis"] not in bases:
-            a["basis"] = bases[0]
-        _select("Evaluate", bases, a, "basis", f"a_basis_{rid}")
+        _select("Evaluate", ALERT_BASES, a, "basis", f"a_basis_{rid}",
+                format_func=lambda v: "Aggregated selection" if v == "Aggregated periods" and not config["date"] else v)
     with c6:
         _select("Alert grouping", config["groups"], a, "group", f"a_group_{rid}", optional=True,
                 none_label="No grouping")
     if a["basis"] == "Aggregated periods":
         _select("Alert aggregation", AGGREGATIONS, a, "aggregation", f"a_agg_{rid}")
         _weight(a, config, f"a_weight_{rid}")
+        if ds.time is not None:
+            st.caption(f"This rule currently checks {ds.frequency.lower()} values. The same threshold applies when you switch between daily, weekly, and monthly intervals.")
+        else:
+            st.caption("This rule checks the aggregated value of the filtered records, separately for each group if grouping is selected.")
+    else:
+        st.caption("This rule checks each uploaded record. Choose Aggregated periods to compare daily, weekly, or monthly values.")
     _text("Alert message", a, "message", f"a_message_{rid}", max_chars=200,
           placeholder="Automatic message")
     _check("Enable this alert rule", a, "enabled", f"a_enabled_{rid}")
@@ -1124,6 +1281,10 @@ def _configure_save(df, info, config):
     if uploaded is not None and st.button("Apply saved configuration", type="primary", key=_key("apply_config")):
         try:
             restored = validate_config(uploaded.getvalue(), df)
+            if info.get("record_count"):
+                restored["_record_count"] = info["record_count"]
+            else:
+                restored.pop("_record_count", None)
             incomplete = [t for t in restored["targets"] if t["source"] == "Data column" and not t.get("column")]
             if incomplete:
                 raise ValueError("A saved target is missing its target column.")
@@ -1134,7 +1295,7 @@ def _configure_save(df, info, config):
             st.rerun()
     st.markdown("---")
     if st.button("Reset dashboard to automatic layout", key=_key("reset_dashboard")):
-        _replace(default_config(df, info))
+        _replace(_new_config(df, info))
         st.rerun()
     st.markdown("---")
     st.markdown("**Replace dataset**")
@@ -1164,27 +1325,54 @@ def _configure(df, info, ds, config):
 
 
 def _metadata(config, ds, full, start, end):
+    scope, scope_start, scope_end, chosen = reporting_scope(ds, config, start, end)
     return [
+        ("Dashboard title", config["title"]),
         ("Dataset", str(st.session_state.get("uploaded_filename") or "Uploaded dataset")),
         ("Filters", _filter_description(config, start, end)),
         ("Records", f"{len(ds):,} of {len(full):,}"),
         ("Time interval", config["frequency"] if ds.time is not None else "No date column"),
+        ("Reporting period", _scope_label(ds, config)),
+        ("Reporting period records", f"{len(scope):,}"),
+        ("Trends, distributions, and statistics",
+         f"{ds.frequency} periods across the filtered date range" if ds.time is not None else "Filtered records"),
         ("Source", "Uploaded data; not a live feed"),
     ]
 
 
+def _export_breakdown(ds, config, start, end):
+    if not config["groups"]:
+        return None
+    state = _breakdown_state(config)
+    scope, _, _, _ = reporting_scope(ds, config, start, end)
+    return breakdown_table(scope, config, state["group"], state["parameters"], state["aggregation"])
+
+
 def _export(ds, full, config, kpis, alerts, start, end):
-    _section("Export dashboard", "Exports reflect the current filters and configuration")
-    st.caption("The HTML report is self-contained and opens offline. The Excel workbook contains KPI results, aggregated data, alerts, and filtered records.")
+    _section("Export dashboard", "Exports reflect the current time interval, reporting period, and filters")
+    st.caption("The HTML report is self-contained and opens offline. The Excel workbook contains KPI results, group comparisons, statistics, aggregated data, alerts, and filtered records.")
     metadata = _metadata(config, ds, full, start, end)
+    scope, _, _, _ = reporting_scope(ds, config, start, end)
+    breakdown = _export_breakdown(ds, config, start, end)
     signature = hashlib.sha256(
         json.dumps(config, sort_keys=True, default=str).encode()
-        + repr((len(ds), len(full), st.session_state.get("gd_prepared", (None,))[0])).encode()
+        + repr((len(ds), len(full), st.session_state.get("gd_prepared", (None,))[0],
+                st.session_state.get("gd_breakdown"))).encode()
     ).hexdigest()
 
     kind = st.radio("Export format", ["HTML report", "Excel workbook", "Filtered data (CSV)",
-                                      "Aggregated data (CSV)", "Alerts (CSV)"],
+                                      "Aggregated data (CSV)", "Statistics (CSV)", "Alerts (CSV)"],
                     horizontal=True, key=_key("export_kind"))
+    descriptions = {
+        "Filtered data (CSV)": f"Individual uploaded records for {_scope_label(ds, config)}.",
+        "Aggregated data (CSV)": (f"One row per {PERIOD_NOUNS[ds.frequency]} across the filtered date range."
+                                  if ds.time is not None else "Summary of all filtered records."),
+        "Statistics (CSV)": (f"Statistics of {ds.frequency.lower()} values across the filtered date range."
+                             if ds.time is not None else "Statistics of all filtered records."),
+        "Alerts (CSV)": f"Triggered alerts for {_scope_label(ds, config)}.",
+    }
+    if kind in descriptions:
+        st.caption(descriptions[kind])
     saved = st.session_state.get("gd_export")
     if saved and (saved["signature"] != signature or saved["kind"] != kind):
         st.session_state.pop("gd_export", None)
@@ -1193,30 +1381,45 @@ def _export(ds, full, config, kpis, alerts, start, end):
     if st.button("Prepare export", type="primary", key=_key("prepare_export")):
         try:
             with st.spinner("Preparing export…"):
+                suffix = f"-{ds.frequency.lower()}" if ds.time is not None else ""
                 if kind == "HTML report":
                     charts = []
                     for ch in config["charts"]:
                         fig, notes = build_chart(ds, config, ch, start, end)
-                        charts.append((chart_title(ch, ds), fig, notes))
+                        charts.append((chart_title(ch, ds, config), fig, notes))
+                    extra = {}
+                    if breakdown is not None:
+                        extra[f"Group comparison — {_scope_label(ds, config)}"] = breakdown
+                    extra["Statistics"] = statistics_table(ds, config)
+                    extra["Alert rule results"] = alert_rule_summary(scope, config)
                     data = html_report(config["title"], metadata, kpis, charts, alerts,
-                                       summary_table(ds, config, start, end))
-                    name, mime = "danalytica-dashboard.html", "text/html"
+                                       summary_table(ds, config, start, end), extra_tables=extra)
+                    name, mime = f"danalytica-dashboard{suffix}.html", "text/html"
                 elif kind == "Excel workbook":
-                    data = excel_bytes({
+                    sheets = {
                         "Overview": pd.DataFrame(metadata, columns=["Item", "Value"]),
                         "KPIs": kpi_table(kpis),
+                    }
+                    if breakdown is not None:
+                        sheets["Group comparison"] = breakdown
+                    sheets.update({
+                        "Statistics": statistics_table(ds, config),
                         "Aggregated data": summary_table(ds, config, start, end),
                         "Alerts": alerts,
-                        "Filtered data": ds.raw,
+                        "Alert rules": alert_rule_summary(scope, config),
+                        "Filtered data": source_records(scope, config),
                     })
-                    name = "danalytica-dashboard.xlsx"
+                    data = excel_bytes(sheets)
+                    name = f"danalytica-dashboard{suffix}.xlsx"
                     mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 elif kind == "Filtered data (CSV)":
-                    data, name, mime = csv_bytes(ds.raw), "danalytica-filtered-data.csv", "text/csv"
+                    data, name, mime = csv_bytes(source_records(scope, config)), f"danalytica-filtered-data{suffix}.csv", "text/csv"
                 elif kind == "Aggregated data (CSV)":
-                    data, name, mime = csv_bytes(summary_table(ds, config, start, end)), "danalytica-aggregated-data.csv", "text/csv"
+                    data, name, mime = csv_bytes(summary_table(ds, config, start, end)), f"danalytica-aggregated-data{suffix}.csv", "text/csv"
+                elif kind == "Statistics (CSV)":
+                    data, name, mime = csv_bytes(statistics_table(ds, config)), f"danalytica-statistics{suffix}.csv", "text/csv"
                 else:
-                    data, name, mime = csv_bytes(alerts), "danalytica-alerts.csv", "text/csv"
+                    data, name, mime = csv_bytes(alerts), f"danalytica-alerts{suffix}.csv", "text/csv"
             saved = {"signature": signature, "kind": kind, "data": data, "name": name, "mime": mime}
             st.session_state["gd_export"] = saved
         except Exception as exc:
@@ -1227,12 +1430,20 @@ def _export(ds, full, config, kpis, alerts, start, end):
                            mime=saved["mime"], key=_key("download_export"))
 
 
+def _new_config(df, info):
+    config = default_config(df, info, st.session_state.get("uploaded_filename"))
+    if info.get("record_count"):
+        config["_record_count"] = info["record_count"]
+        config["title"] = automatic_title(df, config, st.session_state.get("uploaded_filename"))
+    return config
+
+
 def render_general_dashboard():
     _css()
     source = _source()
     if source is None or source.empty:
-        _header("Operations performance dashboard",
-                "Build a dashboard from your production, processing, quality, and operating data.", "No dataset")
+        _header("Data dashboard",
+                "Build a dashboard from any uploaded CSV or Excel dataset.", "No dataset")
         _empty("Upload data to create your dashboard",
                "Upload a CSV or Excel file below, or use Data → Data upload. No machine learning training is required.")
         _upload_panel()
@@ -1241,14 +1452,14 @@ def render_general_dashboard():
     try:
         df, info = _prepare(source)
     except Exception as exc:
-        _header("Operations performance dashboard", "The uploaded dataset could not be prepared.", "Data error")
+        _header("Data dashboard", "The uploaded dataset could not be prepared.", "Data error")
         st.error(f"Could not prepare the dataset: {exc}")
         _upload_panel()
         return
 
     identity = (st.session_state.get("uploaded_file_token"), st.session_state.get("uploaded_filename"))
     if STATE not in st.session_state or st.session_state.get("gd_identity") != identity:
-        _replace(default_config(df, info))
+        _replace(_new_config(df, info))
         st.session_state["gd_identity"] = identity
         st.session_state.pop("gd_breakdown", None)
         st.session_state.pop("gd_export", None)
@@ -1259,14 +1470,26 @@ def render_general_dashboard():
         st.warning("Some columns were removed from the dataset. The dashboard configuration was updated to match the remaining columns.")
 
     filename = str(st.session_state.get("uploaded_filename") or "Uploaded dataset")
-    _header(config["title"] or "Operations performance dashboard",
-            f"{filename}  ·  {len(df):,} records  ·  {df.shape[1]:,} columns", "Uploaded data")
+    if info.get("record_count"):
+        config["_record_count"] = info["record_count"]
+    else:
+        config.pop("_record_count", None)
+    if "title_mode" not in config:
+        config["title_mode"] = "Custom" if config.get("title", "").strip() not in ("", "Operations performance dashboard") else "Automatic"
+    if config["title_mode"] == "Automatic" or not config.get("title", "").strip():
+        config["title_mode"] = "Automatic"
+        config["title"] = automatic_title(df, config, st.session_state.get("uploaded_filename"))
+    column_count = df.shape[1] - (1 if info.get("record_count") else 0)
+    _header(config["title"],
+            f"{filename}  ·  {len(df):,} records  ·  {column_count:,} columns", "Uploaded data")
+    _title_editor(df, config)
 
     if not info["numbers"]:
-        _empty("No numeric parameters found",
-               "The dashboard needs at least one numeric column. Convert a column to numeric in Data → Data upload, or upload another file.")
+        _empty("No columns found", "Upload a dataset containing at least one column.")
         _upload_panel()
         return
+    if info.get("record_count"):
+        st.caption(f"This dataset has no numeric measurements. {info['record_count']} counts the uploaded records.")
 
     ds = _dataset(df, config)
     errors = _filters(ds, config)
@@ -1310,9 +1533,15 @@ def render_general_dashboard():
         st.error(str(exc))
         return
 
+    scope, _, _, chosen = reporting_scope(filtered, config, start, end)
+    if ds.time is not None:
+        period_text = period_label(chosen, ds.frequency) if chosen is not None else "Entire filtered range"
+        context = (f"{ds.frequency} view · {period_text} · "
+                   f"{len(filtered):,} records in the filtered date range · {_filter_description(config, start, end)}")
+    else:
+        context = f"{len(filtered):,} of {len(ds):,} records · {_filter_description(config, start, end)}"
     st.markdown(
-        f'<div class="gd-filter-note">{len(filtered):,} of {len(ds):,} records · '
-        f'{esc(_filter_description(config, start, end))}</div>',
+        f'<div class="gd-filter-note">{esc(context)}</div>',
         unsafe_allow_html=True,
     )
     if len(filtered) == 0:
@@ -1328,12 +1557,12 @@ def render_general_dashboard():
         return
 
     kpis = _compute_kpis(ds, filtered, effective, start, end)
-    alerts = evaluate_alerts(filtered, effective)
+    alerts = evaluate_alerts(scope, effective)
     if view == "Overview":
         _overview(filtered, effective, kpis, alerts, start, end)
     elif view == "Breakdown & data":
         _breakdown(filtered, effective, start, end)
     elif view == "Alerts":
-        _alerts_view(effective, alerts)
+        _alerts_view(effective, alerts, filtered)
     elif view == "Export":
         _export(filtered, ds, effective, kpis, alerts, start, end)

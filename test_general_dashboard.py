@@ -60,9 +60,14 @@ class GeneralDashboardTests(unittest.TestCase):
             "value": 0.0, "column": "Target tonnes", "basis": "Constant level",
         }]
         kpi = next(k for k in c["kpis"] if k["parameter"] == "Output tonnes")
+        c["period_mode"] = "Entire filtered range"
         result = kpi_result(self.dataset(), c, kpi)
         self.assertEqual(result["target"], 100)
         self.assertEqual(result["attainment"], 100)
+        filtered_result = kpi_result(filtered, c, kpi, start, end)
+        self.assertEqual(filtered_result["value"], 20)
+        self.assertEqual(filtered_result["target"], 25)
+        self.assertEqual(filtered_result["attainment"], 80)
 
         c["targets"][0].update(source="Fixed value", value=5.0, basis="Daily total", column=None)
         result = kpi_result(self.dataset(), c, kpi)
