@@ -540,10 +540,22 @@ def _filters(ds: Dataset, config: dict):
                 f["end"] = end_value.isoformat()
 
     active = sum(bool(v) for v in f["groups"].values()) + len(f["numeric"])
+    chart_params, chart_groups = [], []
+    for ch in config["charts"]:
+        chart_params.extend(ch["parameters"] + ch.get("secondary", []) + ([ch["x"]] if ch.get("x") else []))
+        if ch.get("group"):
+            chart_groups.append(ch["group"])
+    filter_params = [
+        p for p in dict.fromkeys(list(config["parameters"]) + chart_params + [r["parameter"] for r in f["numeric"]])
+        if p in ds.raw.columns and p != config.get("date")
+    ]
+    groups = [
+        g for g in dict.fromkeys(list(config["groups"]) + chart_groups + [g for g, v in f["groups"].items() if v])
+        if g in ds.raw.columns and g != config.get("date")
+    ]
     with st.expander(f"Group and parameter filters ({active} active)" if active else "Group and parameter filters",
                      expanded=bool(active)):
-        if config["groups"]:
-            groups = config["groups"]
+        if groups:
             # Render in rows to keep filters compact.
             for i in range(0, len(groups), 3):
                 cols = st.columns(min(3, len(groups) - i))
@@ -573,7 +585,7 @@ def _filters(ds: Dataset, config: dict):
             rid = r["id"]
             c1, c2, c3, c4 = st.columns([2, 1, 1, 0.8])
             with c1:
-                _select("Filter parameter", config["parameters"], r, "parameter", f"nf_p_{rid}")
+                _select("Filter parameter", filter_params, r, "parameter", f"nf_p_{rid}")
             with c2:
                 minimum = st.text_input("Minimum", value="" if r.get("min") is None else str(r["min"]),
                                         key=_key(f"nf_min_{rid}"), placeholder="No minimum")
@@ -599,8 +611,8 @@ def _filters(ds: Dataset, config: dict):
         b1, b2, _ = st.columns([1, 1, 2])
         with b1:
             if st.button("Add parameter filter", key=_key("add_nf"),
-                         disabled=not config["parameters"] or len(f["numeric"]) >= 10):
-                f["numeric"].append({"id": next_id(config), "parameter": config["parameters"][0],
+                         disabled=not filter_params or len(f["numeric"]) >= 10):
+                f["numeric"].append({"id": next_id(config), "parameter": filter_params[0],
                                      "min": None, "max": None})
                 st.rerun()
         with b2:
@@ -761,7 +773,7 @@ def _chart_column_controls(ds, config, ch):
         cfg = _streamlit.session_state[STATE]
         target = next((item for item in cfg["charts"] if item["id"] == rid), None)
         if target is not None:
-            set_chart_columns(cfg, target, field, _streamlit.session_state[key])
+            set_chart_columns(cfg, target, field, _streamlit.session_state[key], available=numbers)
 
     def multi(title, field, options, limit):
         current = list(ch.get(field, []))
@@ -783,11 +795,24 @@ def _chart_column_controls(ds, config, ch):
             return
         key = _key(f"plot_{rid}_{field}")
         if current not in options:
-            current = options[0]
+            if field == "group":
+                # An ungrouped chart compares the selected parameters directly.
+                current = None
+                options = [None] + options
+                ch["group"] = None
+            else:
+                current = next((p for p in options if p not in ch["parameters"]), None)
+                if current is None:
+                    options = [None] + options
+                    ch[field] = None
+                else:
+                    set_chart_columns(config, ch, field, current, available=numbers)
         if key in st.session_state and st.session_state[key] != current:
             st.session_state[key] = current
         st.selectbox(
-            title, options, index=options.index(current), format_func=label, key=key,
+            title, options, index=options.index(current),
+            format_func=lambda v: ("No grouping" if field == "group" else "Select a column") if v is None else label(v),
+            key=key,
             on_change=changed, args=(field, key),
         )
 
@@ -818,6 +843,14 @@ def _chart_column_controls(ds, config, ch):
 
 
 def _render_chart(ds, config, ch, start, end):
+    if ch["type"] == "Scatter" and ch.get("x") not in ds.raw.columns:
+        prepared = st.session_state.get("gd_prepared")
+        info = prepared[2] if prepared else {}
+        numbers = [
+            c for c in dict.fromkeys(list(config["parameters"]) + list(info.get("numbers", [])))
+            if c in ds.raw.columns and c != config.get("date")
+        ]
+        ch["x"] = next((p for p in numbers if p not in ch["parameters"]), None)
     title = chart_title(ch, ds, config)
     st.markdown(
         f'<div class="gd-chart-title gd-chart-title-selectable">{esc(title)}</div>',
@@ -1103,19 +1136,27 @@ def _configure_mapping(df, info, config):
             c["filters"].update({"range": "All data", "start": None, "end": None})
             if c.get("period_mode") == "Selected period":
                 c["period_mode"], c["selected_period"] = "Latest period", None
+        old_params, old_groups = set(c["parameters"]), set(c["groups"])
         c["date"], c["date_format"] = new_date, new_format
         c["parameters"], c["groups"] = list(new_params), list(new_groups)
+
+        def keep_chart_column(value, current, previous):
+            # Columns chosen directly on a chart need not be in the dashboard mapping.
+            return value is not None and value != new_date and value in df.columns and (
+                value in current or value not in previous
+            )
+
         c["kpis"] = [k for k in c["kpis"] if k["parameter"] in params]
         for k in c["kpis"]:
             if k.get("weight") not in params:
                 k["weight"] = None
         for ch in c["charts"]:
-            ch["parameters"] = [p for p in ch["parameters"] if p in params]
-            ch["secondary"] = [p for p in ch["secondary"] if p in params]
+            ch["parameters"] = [p for p in ch["parameters"] if keep_chart_column(p, params, old_params)]
+            ch["secondary"] = [p for p in ch["secondary"] if keep_chart_column(p, params, old_params)]
             for field in ("x", "weight"):
-                if ch.get(field) not in params:
+                if not keep_chart_column(ch.get(field), params, old_params):
                     ch[field] = None
-            if ch.get("group") not in groups:
+            if not keep_chart_column(ch.get("group"), groups, old_groups):
                 ch["group"] = None
         c["targets"] = [
             t for t in c["targets"]
@@ -1127,8 +1168,12 @@ def _configure_mapping(df, info, config):
                 a["group"] = None
             if a.get("weight") not in params:
                 a["weight"] = None
-        c["filters"]["groups"] = {g: v for g, v in c["filters"]["groups"].items() if g in groups}
-        c["filters"]["numeric"] = [r for r in c["filters"]["numeric"] if r["parameter"] in params]
+        c["filters"]["groups"] = {
+            g: v for g, v in c["filters"]["groups"].items() if keep_chart_column(g, groups, old_groups)
+        }
+        c["filters"]["numeric"] = [
+            r for r in c["filters"]["numeric"] if keep_chart_column(r["parameter"], params, old_params)
+        ]
         _replace(c)
         st.rerun()
 
@@ -1204,7 +1249,10 @@ def _configure_charts(config):
         if kind == "Scatter":
             if ch.get("x") is None and params:
                 ch["x"] = next((p for p in params if p not in ch["parameters"]), params[0])
-            _select("X-axis parameter", params, ch, "x", f"c_x_{rid}")
+            x_options = list(params)
+            if ch.get("x") is not None and ch["x"] not in x_options:
+                x_options.append(ch["x"])
+            _select("X-axis parameter", x_options, ch, "x", f"c_x_{rid}")
         elif kind not in ("Histogram", "Box", "Donut", "Pie"):
             axes = ["Time", "Category"] if config["date"] else ["Category"]
             if ch["axis"] not in axes:

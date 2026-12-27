@@ -95,6 +95,36 @@ class ChartSelectionTests(unittest.TestCase):
         self.assertNotIn("selection", restored)
         self.assertEqual(restored["charts"], self.c["charts"])
 
+    def test_scatter_axes_remain_distinct(self):
+        scatter = make_chart(self.c, ["SAG Power"], kind="Scatter")
+        scatter["x"] = "Feed tons"
+        self.c["parameters"] = ["SAG Power", "Feed tons"]
+        set_chart_columns(self.c, scatter, "parameters", ["SAG Power", "Feed tons"],
+                          available=["SAG Power", "Feed tons", "Dry tons"])
+        self.assertEqual(scatter["x"], "Dry tons")
+
+        scatter["x"] = "Feed tons"
+        scatter["parameters"] = ["SAG Power"]
+        set_chart_columns(self.c, scatter, "parameters", ["SAG Power", "Feed tons"])
+        self.assertEqual((scatter["x"], scatter["parameters"]), ("SAG Power", ["Feed tons"]))
+
+        scatter["x"] = "Feed tons"
+        scatter["parameters"] = []
+        set_chart_columns(self.c, scatter, "parameters", ["Feed tons"])
+        self.assertNotEqual(scatter["x"], "Feed tons")
+        self.assertNotIn(scatter["x"], scatter["parameters"])
+
+    def test_legacy_configuration_removes_missing_columns(self):
+        previous = copy.deepcopy(self.c)
+        previous["selection"] = {"mode": "Custom", "columns": [], "categories": [], "kpis": None, "charts": {}}
+        previous["charts"][0]["parameters"] = ["Removed column"]
+        restored = validate_config(json.dumps(previous), self.df)
+        self.assertEqual(restored["charts"][0]["parameters"], [])
+        self.assertEqual(restored["charts"][1:], self.c["charts"][1:])
+        previous.pop("selection")
+        with self.assertRaises(ValueError):
+            validate_config(json.dumps(previous), self.df)
+
     def test_undated_and_categorical_datasets(self):
         for df in (
             pd.DataFrame({"Region": ["A", "B", "A"], "Channel": ["X", "Y", "Y"],

@@ -815,7 +815,7 @@ def make_chart(config: dict, params: list[str], kind: str = "Line", axis: str = 
     }
 
 
-def set_chart_columns(config: dict, ch: dict, field: str, value) -> None:
+def set_chart_columns(config: dict, ch: dict, field: str, value, available=None) -> None:
     """Change the columns of one chart while preserving its type and layout."""
     if field in ("x", "group"):
         if ch.get(field) == value:
@@ -825,6 +825,10 @@ def set_chart_columns(config: dict, ch: dict, field: str, value) -> None:
             if previous is not None and previous not in ch["parameters"]:
                 ch["parameters"] = [previous if p == value else p for p in ch["parameters"]]
                 _update_chart_aggregation(config, ch)
+            else:
+                ch["parameters"] = [p for p in ch["parameters"] if p != value]
+                if ch["parameters"]:
+                    _update_chart_aggregation(config, ch)
         ch[field] = value
         return
 
@@ -852,7 +856,18 @@ def set_chart_columns(config: dict, ch: dict, field: str, value) -> None:
         if removed:
             ch["x"] = removed[0]
         else:
-            ch["x"] = next((p for p in config["parameters"] if p not in values), ch["x"])
+            candidates = list(config["parameters"]) + list(available or [])
+            alternative = next((p for p in candidates if p not in values and p != config.get("date")), None)
+            if alternative is not None:
+                ch["x"] = alternative
+            else:
+                old_x = ch["x"]
+                alternative = next((p for p in previous if p in values and p != old_x), None)
+                if alternative is None:
+                    alternative = next((p for p in values if p != old_x), None)
+                ch["x"] = alternative
+                if alternative is not None:
+                    ch["parameters"] = [p for p in values if p != alternative]
 
     if ch["parameters"] and ch["parameters"][0] != previous_primary:
         _update_chart_aggregation(config, ch)
@@ -1148,6 +1163,7 @@ def validate_config(payload, df: pd.DataFrame) -> dict:
         raise ValueError("This file is not a supported DANALYTICA dashboard configuration.")
     c = copy.deepcopy(payload)
     columns = set(df.columns)
+    adapt = isinstance(c.get("selection"), dict)
 
     def require(condition, message):
         if not condition:
@@ -1156,7 +1172,7 @@ def validate_config(payload, df: pd.DataFrame) -> dict:
     def col(value, optional=False):
         if value is None and optional:
             return
-        require(isinstance(value, str) and value in columns, f"Column {value!r} is not available in the current dataset.")
+        require(isinstance(value, str) and (adapt or value in columns), f"Column {value!r} is not available in the current dataset.")
 
     def choice(value, options, field):
         require(value in options, f"Invalid value for {field}.")
@@ -1285,6 +1301,8 @@ def validate_config(payload, df: pd.DataFrame) -> dict:
     c.pop("selection", None)
 
     c["next_id"] = max(ids or {0})
+    if adapt:
+        c, _ = reconcile_config(c, df)
     return c
 
 
