@@ -170,7 +170,7 @@ def _label(name) -> str:
     return text.replace("_", " ")
 
 
-def _cell(value) -> str:
+def _cell(value, column=None) -> str:
     if value is None or (isinstance(value, float) and pd.isna(value)):
         return "—"
     if isinstance(value, (int,)) and not isinstance(value, bool):
@@ -179,6 +179,8 @@ def _cell(value) -> str:
         number = float(value)
     except (TypeError, ValueError):
         return html.escape(str(value))
+    if column == "correlation_with_outcome":
+        return f"{number:,.3f}"
     if abs(number) >= 100:
         return f"{number:,.1f}"
     return f"{number:,.2f}"
@@ -192,7 +194,7 @@ def _html_table(rows, columns=None):
     head = "".join(f"<th>{html.escape(_label(c))}</th>" for c in cols)
     body = []
     for rec in frame[cols].itertuples(index=False, name=None):
-        body.append("<tr>" + "".join(f"<td>{_cell(v)}</td>" for v in rec) + "</tr>")
+        body.append("<tr>" + "".join(f"<td>{_cell(v, col)}</td>" for col, v in zip(cols, rec)) + "</tr>")
     st.markdown(
         '<div class="rv-table-wrap"><table class="rv-table"><thead><tr>'
         + head + "</tr></thead><tbody>" + "".join(body) + "</tbody></table></div>",
@@ -326,14 +328,14 @@ def render_period_findings(df, config=None, frequency=None, selected_period=None
     ]
     if comparison.get("frequency") != "Yearly":
         cards.insert(2, ("Change vs last year", _show(comparison.get("year_ago_change_pct"), suffix="%")))
-    html = ['<div class="gd-kpis">']
+    cards_html = ['<div class="gd-kpis">']
     for label_text, value in cards:
-        html.append(
+        cards_html.append(
             f'<div class="gd-kpi"><div class="gd-kpi-label">{html.escape(str(label_text))}</div>'
             f'<div class="gd-kpi-value" style="font-size:22px;white-space:normal">{html.escape(str(value))}</div></div>'
         )
-    html.append("</div>")
-    st.markdown("".join(html), unsafe_allow_html=True)
+    cards_html.append("</div>")
+    st.markdown("".join(cards_html), unsafe_allow_html=True)
 
     drivers = result.get("drivers") or []
     if drivers:

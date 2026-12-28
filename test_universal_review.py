@@ -82,6 +82,7 @@ class UniversalReviewTests(unittest.TestCase):
         fines = recommend_actions(self.geomet, schema, "geomet.csv", change_column="Percentage_fines")
         self.assertIn("error", fines)
         self.assertIn("uncertainty", fines["error"].lower())
+        self.assertIn("outside 0 to 100", fines["error"])
 
     def test_telecom_dataset_stays_in_telecom_language(self):
         if self.telecom is None:
@@ -95,11 +96,16 @@ class UniversalReviewTests(unittest.TestCase):
         self.assertNotIn("error", interpretation)
         self.assertIn("Telecom", interpretation["finding"])
         self.assertNotIn("recovery", interpretation["finding"].lower())
+        monthly = interpret_period(self.telecom, schema, "lte.csv", frequency="Monthly")
+        self.assertNotIn("error", monthly)
+        energy = [row for row in monthly["drivers"] if "energy" in row["driver"].lower()]
+        self.assertTrue(energy)
+        self.assertTrue(all(abs(row["change_pct"] or 0) < 25 for row in energy))
         recon = reconcile_streams(self.telecom, schema, "lte.csv")
         self.assertNotIn("error", recon)
         forecast = dated_forecast(self.telecom, schema, "lte.csv", frequency="Daily", horizon=5)
         if "error" in forecast:
-            self.assertIn("skips calendar periods", forecast["error"])
+            self.assertIn("skip calendar periods", forecast["error"])
         else:
             self.assertTrue(forecast["forecast"][0]["date"])
             self.assertIsNotNone(forecast["miss_probability_pct"])
@@ -130,6 +136,13 @@ class UniversalReviewTests(unittest.TestCase):
         self.assertNotIn("grind", interpretation["finding"].lower())
         self.assertEqual(interpretation["comparison"]["frequency"], "Yearly")
         self.assertIsNone(interpretation["comparison"]["year_ago_change_pct"])
+        self.assertEqual(interpretation["comparison"]["period_label"], "2019")
+        fertilizer = next(row for row in interpretation["drivers"] if row["driver"] == "fertilizer")
+        year_2019 = float(self.agri.loc[self.agri["year"] == 2019, "fertilizer"].sum())
+        year_2018 = float(self.agri.loc[self.agri["year"] == 2018, "fertilizer"].sum())
+        self.assertAlmostEqual(fertilizer["current"], year_2019, delta=1.0)
+        self.assertAlmostEqual(fertilizer["previous"], year_2018, delta=1.0)
+        self.assertLess(fertilizer["current"], float(self.agri["fertilizer"].sum()) / 2)
         recon = reconcile_streams(self.agri, schema, "crop_yield.csv")
         kinds = {check["kind"] for check in recon.get("checks") or []}
         self.assertTrue(kinds)

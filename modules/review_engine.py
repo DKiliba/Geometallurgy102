@@ -44,7 +44,13 @@ def _round(value, digits=4):
 
 
 def _agg_name(column: str) -> str:
-    return default_aggregation(column)
+    base = default_aggregation(column)
+    if base == "Sum":
+        return "Sum"
+    names = set(tokens(column))
+    if names & {"area", "fertilizer", "fertiliser", "pesticide", "hectare", "hectares", "acre", "acres"}:
+        return "Sum"
+    return base
 
 
 def _series(df: pd.DataFrame, column: str | None) -> pd.Series | None:
@@ -200,6 +206,55 @@ def aggregate_periods(df: pd.DataFrame, schema: dict, frequency: str | None = No
                 item[col] = float(series.mean())
         rows.append(item)
     return pd.DataFrame(rows)
+
+
+def _period_rows(work: pd.DataFrame, frequency: str, period, elapsed_days: int | None = None) -> pd.DataFrame:
+    if "_review_date" not in work.columns:
+        return work
+    start = pd.Timestamp(period)
+    rows = work[_period_index(work["_review_date"], frequency) == start]
+    if elapsed_days is not None:
+        end = start + pd.Timedelta(days=int(elapsed_days))
+        rows = rows[rows["_review_date"] < end + pd.Timedelta(days=1)]
+    return rows
+
+
+def _mean_columns(rows: pd.DataFrame, columns: list[str]) -> dict:
+    values = {}
+    for col in columns:
+        series = numeric(rows[col]).dropna() if col in rows.columns else pd.Series(dtype=float)
+        values[col] = float(series.mean()) if not series.empty else np.nan
+    return values
+
+
+def _average_uneven_totals(work, frequency, current, previous, year_ago, same_days, outcome):
+    """Replace summed period totals with averages when the compared windows differ in size."""
+    columns = [c for c in current.index if c not in {"period", "records"} and _agg_name(c) == "Sum"]
+    if outcome in columns:
+        columns = [c for c in columns if c != outcome or _agg_name(outcome) == "Sum"]
+    if not columns:
+        return current, previous, year_ago
+    elapsed = None
+    if same_days and "_review_date" in work.columns:
+        current_rows = work[_period_index(work["_review_date"], frequency) == current["period"]]
+        if not current_rows.empty:
+            observed_end = current_rows["_review_date"].max()
+            elapsed = max(int((pd.Timestamp(observed_end).normalize() - pd.Timestamp(current["period"]).normalize()).days), 0)
+    current = current.copy()
+    previous = previous.copy()
+    current_rows = _period_rows(work, frequency, current["period"], elapsed if same_days else None)
+    prev_start = previous_period_start(current["period"], frequency)
+    previous_rows = _period_rows(work, frequency, prev_start, elapsed if same_days else None)
+    for col, value in _mean_columns(current_rows, columns).items():
+        current[col] = value
+    for col, value in _mean_columns(previous_rows, columns).items():
+        previous[col] = value
+    if year_ago is not None:
+        year_ago = year_ago.copy()
+        year_rows = _period_rows(work, frequency, year_ago["period"], None)
+        for col, value in _mean_columns(year_rows, columns).items():
+            year_ago[col] = value
+    return current, previous, year_ago
 
 
 def _change(current, previous):
@@ -391,7 +446,22 @@ def interpret_period(
     delta, pct = _change(current_value, prev_value)
     yoy_delta, yoy_pct = _change(current_value, yoy_value)
 
-    period_rows = work[_period_index(work["_review_date"], freq) == current["period"]] if "_review_date" in work.columns else work
+    coverage_mismatch = False
+    if previous is not None:
+        cur_n = int(current.get("records") or 0)
+        prev_n = int(previous.get("records") or 0)
+        if max(cur_n, prev_n) and min(cur_n, prev_n) / max(cur_n, prev_n) < 0.75:
+            coverage_mismatch = True
+            # Summed totals follow sample count. Compare averages when coverage differs.
+            current, previous, year_ago = _average_uneven_totals(
+                work, freq, current, previous, year_ago, same_days, outcome
+            )
+            current_value = current.get(outcome)
+            prev_value = previous.get(outcome)
+            yoy_value = None if year_ago is None else year_ago.get(outcome)
+            delta, pct = _change(current_value, prev_value)
+            yoy_delta, yoy_pct = _change(current_value, yoy_value)
+
     pattern = _pattern(periods[outcome] if outcome in periods.columns else pd.Series(dtype=float), current_value, prev_value)
     missing = _missing_calendar(work["_review_date"], freq)
 
@@ -438,6 +508,10 @@ def interpret_period(
         )
     if previous is None:
         limits.append("There is no previous closed period to compare.")
+    if coverage_mismatch:
+        limits.append(
+            "The compared periods have different record counts, so summed totals are compared as averages."
+        )
     if freq == "Yearly":
         limits.append("These records are yearly, so the previous period is the previous year.")
     elif year_ago is None and previous is not None:
@@ -776,23 +850,34 @@ def dated_forecast(
         grain_note = ((grain_note + " ") if grain_note else "") + "The latest partial period is left out of the forecast."
     series = periods.set_index("period")[column].astype(float).dropna()
     if _has_calendar_gap(series, freq):
-        coarser = {"Daily": "Weekly", "Weekly": "Monthly", "Monthly": "Yearly"}.get(freq)
-        if coarser:
+        requested = freq
+        candidate = {"Daily": "Weekly", "Weekly": "Monthly", "Monthly": "Yearly"}.get(freq)
+        stepped = None
+        while candidate:
             stepped = dated_forecast(
-                df, schema, filename, column=column, horizon=horizon, frequency=coarser,
+                df, schema, filename, column=column, horizon=horizon, frequency=candidate,
                 target=target, planned_driver=planned_driver, planned_value=planned_value, method=method,
             )
             if "error" not in stepped:
                 note = (
-                    f"The {freq.lower()} history skips calendar periods, so the forecast uses {coarser.lower()} periods."
+                    f"The {requested.lower()} history skips calendar periods, so the forecast uses {stepped.get('frequency', candidate).lower()} periods."
                 )
-                stepped["warnings"] = [note] + list(stepped.get("warnings") or [])
-                stepped["summary"] = note + " " + (stepped.get("summary") or "")
+                stepped["warnings"] = [note] + [w for w in (stepped.get("warnings") or []) if "skips calendar periods" not in w]
+                kept = [
+                    part.strip()
+                    for part in str(stepped.get("summary") or "").split(". ")
+                    if part.strip() and "skips calendar periods" not in part
+                ]
+                rest = ". ".join(kept)
+                if rest and not rest.endswith("."):
+                    rest += "."
+                stepped["summary"] = (note + " " + rest).strip()
                 return stepped
+            candidate = {"Daily": "Weekly", "Weekly": "Monthly", "Monthly": "Yearly"}.get(candidate)
         return {
             "error": (
-                f"The {freq.lower()} history skips calendar periods. "
-                "A forecast at that grain would treat separated observations as consecutive."
+                f"The {requested.lower()} dates skip calendar periods, and no coarser grain has enough consecutive periods for a backtest. "
+                "A forecast is not shown, because separated records would be treated as consecutive."
             ),
             "schema": schema,
         }
@@ -1091,11 +1176,14 @@ def recommend_actions(
     if abs(delta) < uncertainty:
         # A user-selected driver that cannot beat its own uncertainty is not a recommendation.
         if len(candidates) == 1:
+            detail = (
+                f"No recommendation for {change_column}: the expected {outcome} change is {_fmt(delta)}, "
+                f"smaller than the residual uncertainty ±{_fmt(uncertainty)}."
+            )
+            if invalid_note:
+                detail += " " + invalid_note
             return {
-                "error": (
-                    f"No recommendation for {change_column}: the expected {outcome} change is {_fmt(delta)}, "
-                    f"smaller than the residual uncertainty ±{_fmt(uncertainty)}."
-                ),
+                "error": detail,
                 "schema": schema,
                 "rejected_driver": change_column,
             }
