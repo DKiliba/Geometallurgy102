@@ -52,31 +52,110 @@ def _series(df: pd.DataFrame, column: str | None) -> pd.Series | None:
     return numeric(df[column])
 
 
+GRAIN_ORDER = {"Daily": 0, "Weekly": 1, "Monthly": 2, "Yearly": 3}
+
+
 def _period_index(dates: pd.Series, frequency: str) -> pd.Series:
     stamps = pd.to_datetime(dates, errors="coerce")
     if frequency == "Weekly":
         return stamps.dt.to_period("W-SUN").dt.start_time
     if frequency == "Monthly":
         return stamps.dt.to_period("M").dt.start_time
+    if frequency == "Yearly":
+        return stamps.dt.to_period("Y").dt.start_time
     return stamps.dt.normalize()
 
 
-def _frequency_for(dates: pd.Series | None, requested: str | None = None) -> str:
-    if requested in {"Daily", "Weekly", "Monthly"}:
-        return requested
-    if dates is None or dates.dropna().empty:
+def detect_time_grain(dates: pd.Series | None) -> str:
+    """Return the grain the uploaded dates actually support."""
+    if dates is None:
         return "Daily"
     parsed = pd.to_datetime(dates, errors="coerce").dropna()
-    unique = int(parsed.nunique())
-    span = (parsed.max() - parsed.min()).days if not parsed.empty else 0
-    year_like = unique <= 40 and span >= 365 and parsed.dt.month.nunique() == 1 and parsed.dt.day.nunique() == 1
-    if year_like or span > 730:
-        return "Monthly"
-    if unique < 90:
+    if parsed.empty:
         return "Daily"
-    if span > 120:
+    unique_dates = parsed.dt.normalize().drop_duplicates().sort_values()
+    unique = int(len(unique_dates))
+    span = int((parsed.max() - parsed.min()).days)
+    year_like = (
+        unique <= 80
+        and span >= 300
+        and int(parsed.dt.month.nunique()) == 1
+        and int(parsed.dt.day.nunique()) == 1
+    )
+    if year_like:
+        return "Yearly"
+    if unique < 2:
+        return "Daily"
+    gaps = unique_dates.diff().dt.days.dropna()
+    median_gap = float(gaps.median()) if not gaps.empty else 1.0
+    if median_gap <= 1.5:
+        return "Daily"
+    if median_gap <= 10:
         return "Weekly"
-    return "Daily"
+    if median_gap <= 45:
+        return "Monthly"
+    return "Yearly"
+
+
+def _frequency_for(dates: pd.Series | None, requested: str | None = None) -> str:
+    """Use a requested grain only when the dates can support it."""
+    native = detect_time_grain(dates)
+    if requested in GRAIN_ORDER and GRAIN_ORDER[requested] >= GRAIN_ORDER[native]:
+        return requested
+    return native
+
+
+def period_end_for(start, frequency: str) -> pd.Timestamp:
+    start = pd.Timestamp(start)
+    if frequency == "Weekly":
+        return start + pd.Timedelta(days=6)
+    if frequency == "Monthly":
+        return start + pd.offsets.MonthEnd(0)
+    if frequency == "Yearly":
+        return start + pd.offsets.YearEnd(0)
+    return start
+
+
+def previous_period_start(start, frequency: str) -> pd.Timestamp:
+    start = pd.Timestamp(start)
+    if frequency == "Weekly":
+        return start - pd.Timedelta(days=7)
+    if frequency == "Monthly":
+        return (start - pd.offsets.MonthBegin(1)).normalize()
+    if frequency == "Yearly":
+        return (start - pd.DateOffset(years=1)).normalize()
+    return start - pd.Timedelta(days=1)
+
+
+def readable_period_label(value, frequency: str) -> str:
+    if value is None or pd.isna(value):
+        return "—"
+    stamp = pd.Timestamp(value)
+    if frequency == "Yearly":
+        return stamp.strftime("%Y")
+    if frequency == "Monthly":
+        return stamp.strftime("%b %Y")
+    if frequency == "Weekly":
+        return "Week of " + stamp.strftime("%d %b %Y")
+    return stamp.strftime("%d %b %Y")
+
+
+def period_is_partial(dates: pd.Series, period, frequency: str, records: int, typical_records: float) -> bool:
+    """A period is partial when the calendar stops early or the record count collapses."""
+    stamps = pd.to_datetime(dates, errors="coerce").dropna()
+    if stamps.empty:
+        return False
+    start = pd.Timestamp(period)
+    end = period_end_for(start, frequency)
+    inside = stamps[(stamps >= start) & (stamps < end + pd.Timedelta(days=1))]
+    if inside.empty:
+        return True
+    varies = int(inside.dt.normalize().nunique()) > 1
+    if varies and inside.max().normalize() < end.normalize():
+        return True
+    if typical_records and records < 0.6 * float(typical_records):
+        return True
+    return False
 
 
 def prepare_review_frame(df: pd.DataFrame, schema: dict | None = None, filename: str | None = None):
@@ -150,7 +229,10 @@ def _missing_calendar(dates: pd.Series, frequency: str) -> dict:
     if valid.empty:
         return {"missing_periods": 0, "expected_periods": 0, "coverage_pct": None}
     start, end = valid.min().normalize(), valid.max().normalize()
-    if frequency == "Monthly":
+    if frequency == "Yearly":
+        expected = pd.period_range(start, end, freq="Y")
+        present = valid.dt.to_period("Y").unique()
+    elif frequency == "Monthly":
         expected = pd.period_range(start, end, freq="M")
         present = valid.dt.to_period("M").unique()
     elif frequency == "Weekly":
@@ -224,30 +306,79 @@ def interpret_period(
         }
 
     periods = periods.sort_values("period").reset_index(drop=True)
+    typical = float(periods["records"].median()) if not periods.empty else 0.0
+    partial_flags = [
+        period_is_partial(work["_review_date"], row["period"], freq, int(row["records"]), typical)
+        for _, row in periods.iterrows()
+    ]
+    latest_partial = bool(partial_flags[-1]) if partial_flags else False
+    complete_idx = [i for i, flag in enumerate(partial_flags) if not flag]
+    default_idx = complete_idx[-1] if complete_idx else len(periods) - 1
+
+    selected_is_latest = False
     if selected_period is not None:
         chosen = pd.Timestamp(selected_period)
-        match = periods.index[periods["period"] == chosen]
-        idx = int(match[0]) if len(match) else len(periods) - 1
+        # Dashboard monthly starts can differ from weekly starts; match the period bucket.
+        chosen_bucket = _period_index(pd.Series([chosen]), freq).iloc[0]
+        match = periods.index[periods["period"] == pd.Timestamp(chosen_bucket)]
+        if not len(match):
+            match = periods.index[periods["period"] == chosen]
+        idx = int(match[0]) if len(match) else default_idx
+        selected_is_latest = idx == len(periods) - 1
+        # The dashboard opens on the latest period. If that period is partial, compare the last complete one.
+        if selected_is_latest and partial_flags[idx] and complete_idx:
+            idx = default_idx
     else:
-        idx = len(periods) - 1
-        # Prefer the latest complete-looking period when the last period is thin.
-        if idx > 0 and periods.loc[idx, "records"] < 0.5 * periods["records"].median():
-            idx -= 1
+        idx = default_idx
+
     current = periods.loc[idx]
+    current_partial = bool(partial_flags[idx])
     previous = periods.loc[idx - 1] if idx > 0 else None
     year_ago = None
-    if freq == "Monthly":
-        target = current["period"] - pd.DateOffset(years=1)
-        hits = periods[periods["period"] == pd.Timestamp(target)]
+    same_days = False
+    if current_partial and previous is not None:
+        # Compare the same elapsed days, not a short stub against a full prior period.
+        current_rows = work[_period_index(work["_review_date"], freq) == current["period"]]
+        observed_end = current_rows["_review_date"].max()
+        elapsed = max(int((pd.Timestamp(observed_end).normalize() - pd.Timestamp(current["period"]).normalize()).days), 0)
+        prev_start = pd.Timestamp(previous["period"])
+        prev_end = prev_start + pd.Timedelta(days=elapsed)
+        prev_rows = work[
+            (work["_review_date"] >= prev_start)
+            & (work["_review_date"] < prev_end + pd.Timedelta(days=1))
+        ]
+        if not prev_rows.empty:
+            same_days = True
+            previous = previous.copy()
+            for col in [c for c in periods.columns if c not in {"period", "records"}]:
+                series = numeric(prev_rows[col]).dropna() if col in prev_rows.columns else pd.Series(dtype=float)
+                if series.empty:
+                    previous[col] = np.nan
+                elif _agg_name(col) == "Sum":
+                    previous[col] = float(series.sum())
+                else:
+                    previous[col] = float(series.mean())
+            previous["records"] = int(len(prev_rows))
+            current = current.copy()
+            for col in [c for c in periods.columns if c not in {"period", "records"}]:
+                series = numeric(current_rows[col]).dropna() if col in current_rows.columns else pd.Series(dtype=float)
+                if series.empty:
+                    current[col] = np.nan
+                elif _agg_name(col) == "Sum":
+                    current[col] = float(series.sum())
+                else:
+                    current[col] = float(series.mean())
+
+    if freq != "Yearly":
+        if freq == "Weekly":
+            target = pd.Timestamp(current["period"]) - pd.Timedelta(weeks=52)
+            hits = periods[(periods["period"] - target).abs() <= pd.Timedelta(days=3)]
+        else:
+            target = pd.Timestamp(current["period"]) - pd.DateOffset(years=1)
+            hits = periods[periods["period"] == pd.Timestamp(target)]
         year_ago = hits.iloc[0] if not hits.empty else None
-    elif freq == "Weekly":
-        target = current["period"] - pd.Timedelta(weeks=52)
-        hits = periods[(periods["period"] - target).abs() <= pd.Timedelta(days=3)]
-        year_ago = hits.iloc[0] if not hits.empty else None
-    else:
-        target = current["period"] - pd.DateOffset(years=1)
-        hits = periods[periods["period"] == pd.Timestamp(target)]
-        year_ago = hits.iloc[0] if not hits.empty else None
+        if year_ago is not None and previous is not None and pd.Timestamp(year_ago["period"]) == pd.Timestamp(previous["period"]):
+            year_ago = None
 
     current_value = current.get(outcome)
     prev_value = None if previous is None else previous.get(outcome)
@@ -255,7 +386,6 @@ def interpret_period(
     delta, pct = _change(current_value, prev_value)
     yoy_delta, yoy_pct = _change(current_value, yoy_value)
 
-    period_mask = work["_review_date"].notna()
     period_rows = work[_period_index(work["_review_date"], freq) == current["period"]] if "_review_date" in work.columns else work
     pattern = _pattern(numeric(period_rows[outcome]) if outcome in period_rows.columns else pd.Series(dtype=float), current_value, prev_value)
     missing = _missing_calendar(work["_review_date"], freq)
@@ -288,23 +418,36 @@ def interpret_period(
 
     moved = [r for r in driver_rows if r["change_pct"] is not None and abs(r["change_pct"]) >= 2][:4]
     limits = []
-    if missing["missing_periods"]:
+    if missing["missing_periods"] and freq != "Yearly":
         limits.append(
             f"{missing['missing_periods']:,} {freq.lower()} periods have no record "
             f"({missing['coverage_pct']}% calendar coverage)."
         )
+    if latest_partial:
+        latest_label = readable_period_label(periods.loc[len(periods) - 1, "period"], freq)
+        limits.append(f"{latest_label} is a partial period and is not used as the default comparison.")
+    if current_partial:
+        limits.append(
+            f"{readable_period_label(current['period'], freq)} is partial. "
+            + ("The comparison uses the same days of the previous period." if same_days else "Label this period as partial before acting on the change.")
+        )
     if previous is None:
         limits.append("There is no previous closed period to compare.")
-    if year_ago is None:
-        limits.append("The same period last year is not in the uploaded dates.")
+    if freq == "Yearly":
+        limits.append("These records are yearly, so the previous period is the previous year.")
+    elif year_ago is None and previous is not None:
+        limits.append("A separate last-year comparison is not available for this period.")
 
-    period_label = pd.Timestamp(current["period"]).strftime("%Y-%m-%d")
+    period_label = readable_period_label(current["period"], freq)
+    basis = "the same days of the previous period" if same_days else f"the previous {freq.lower()} period"
     finding = (
         f"{schema['domain_label']} {vocab['period']} {period_label}: {outcome} {direction} "
         f"from {_fmt(prev_value)} to {_fmt(current_value)}"
         + (f" ({_fmt(pct)}%)" if pct is not None else "")
-        + f" versus the previous {freq.lower()} period. "
+        + f" versus {basis}. "
     )
+    if current_partial:
+        finding = f"Partial period. " + finding
     if yoy_delta is not None:
         finding += (
             f"Versus the same period last year it changed by {_fmt(yoy_delta)} "
@@ -325,7 +468,11 @@ def interpret_period(
         "records": int(current["records"]),
         "current": _round(current_value),
         "previous": _round(prev_value),
-        "previous_period": None if previous is None else pd.Timestamp(previous["period"]).strftime("%Y-%m-%d"),
+        "previous_period": None if previous is None else readable_period_label(previous["period"], freq),
+        "partial": current_partial,
+        "latest_partial": latest_partial,
+        "same_days": same_days,
+        "frequency": freq,
         "change": delta,
         "change_pct": pct,
         "year_ago": _round(yoy_value),
@@ -586,8 +733,30 @@ def dated_forecast(
     if not column or column not in work.columns:
         return {"error": "Choose a numeric column to forecast.", "schema": schema}
 
+    native = detect_time_grain(work["_review_date"])
     freq = _frequency_for(work["_review_date"], frequency)
+    grain_note = None
+    if frequency in GRAIN_ORDER and frequency != freq:
+        grain_note = (
+            f"The uploaded dates are {native.lower()}, so the forecast uses {freq.lower()} periods "
+            f"instead of {frequency.lower()}."
+        )
     periods = aggregate_periods(work, schema, freq)
+    if periods.empty or "period" not in periods.columns:
+        return {"error": "Need dated periods to forecast.", "schema": schema}
+    typical = float(periods["records"].median()) if "records" in periods.columns else 0.0
+    if len(periods) > 1 and period_is_partial(
+        work["_review_date"], periods.iloc[-1]["period"], freq, int(periods.iloc[-1]["records"]), typical
+    ):
+        periods = periods.iloc[:-1].copy()
+        grain_note = ((grain_note + " ") if grain_note else "") + "The latest partial period is left out of the forecast."
+    missing = _missing_calendar(work["_review_date"], freq)
+    sparse_note = None
+    if freq != "Yearly" and missing.get("coverage_pct") is not None and missing["coverage_pct"] < 50:
+        sparse_note = (
+            f"Only {missing['coverage_pct']}% of {freq.lower()} calendar periods have a record. "
+            "The forecast uses the periods that were uploaded and does not invent the missing ones."
+        )
     series = periods.set_index("period")[column].astype(float).dropna()
     if len(series) < 8:
         return {"error": "Need at least 8 dated periods to forecast with a backtest.", "schema": schema}
@@ -598,6 +767,8 @@ def dated_forecast(
         from modules.time_series_forecasting import backtest_forecast, forecast_arima, forecast_exponential_smoothing
         method_key = "arima" if method == "arima" else "exponential"
         seasonal = 12 if freq == "Monthly" else 7 if freq == "Daily" else None
+        if len(series) <= holdout + 10:
+            holdout = max(3, len(series) // 5)
         backtest = backtest_forecast(
             series,
             horizon=holdout,
@@ -633,7 +804,9 @@ def dated_forecast(
         }
 
     last_date = pd.Timestamp(series.index.max())
-    if freq == "Monthly":
+    if freq == "Yearly":
+        future_index = pd.date_range(last_date + pd.DateOffset(years=1), periods=horizon, freq="AS-JAN")
+    elif freq == "Monthly":
         future_index = pd.date_range(last_date + pd.offsets.MonthBegin(1), periods=horizon, freq="MS")
     elif freq == "Weekly":
         future_index = pd.date_range(last_date + pd.Timedelta(days=7), periods=horizon, freq="7D")
@@ -694,8 +867,9 @@ def dated_forecast(
         if previous is not None:
             gap = stamp - previous
             missing = False
-            monthly_limit = pd.Timedelta(days=400) if series.index.to_series().dt.month.nunique() == 1 else pd.Timedelta(days=40)
-            if freq == "Monthly" and gap > monthly_limit:
+            if freq == "Yearly" and gap > pd.Timedelta(days=400):
+                missing = True
+            elif freq == "Monthly" and gap > pd.Timedelta(days=40):
                 missing = True
             elif expected_delta is not None and gap > expected_delta * 1.5:
                 missing = True
@@ -718,13 +892,30 @@ def dated_forecast(
         })
 
     miss_pct = _round(100 * miss, 1)
+    coverage = float(backtest.get("coverage") or 0)
+    recent = series.dropna().iloc[-min(6, len(series)):]
+    below_history = bool(len(recent) and forecast_rows and forecast_rows[0]["high"] is not None and float(forecast_rows[0]["high"]) < float(recent.min()))
+    weak = coverage < 0.8 or below_history
+    warnings = []
+    if grain_note:
+        warnings.append(grain_note)
+    if sparse_note:
+        warnings.append(sparse_note)
+    if coverage < 0.8:
+        warnings.append(
+            f"Backtest coverage is {coverage * 100:.0f}%. The uncertainty band is too weak to trust for a decision."
+        )
+    if below_history:
+        warnings.append("The forecast band sits entirely below the recent history, so treat the projection as unreliable.")
     summary = (
         f"Dated {freq.lower()} forecast of {column}: expected {_fmt(point)} "
         f"(low {_fmt(forecast_rows[0]['low'])}, high {_fmt(forecast_rows[0]['high'])}). "
         f"Backtest MAE {_fmt(backtest.get('mae'))}, RMSE {_fmt(backtest.get('rmse'))}, "
-        f"interval coverage {_fmt(100 * float(backtest.get('coverage') or 0))}%. "
+        f"interval coverage {_fmt(100 * coverage)}%. "
         f"Chance of missing the target {_fmt(target)} is {miss_pct}%."
     )
+    if warnings:
+        summary += " " + " ".join(warnings)
     if driver_note:
         summary += " " + driver_note
 
@@ -750,6 +941,9 @@ def dated_forecast(
         "driver_note": driver_note,
         "summary": summary,
         "adverse": adverse,
+        "warnings": warnings,
+        "weak_backtest": weak,
+        "native_grain": native,
     }
 
 
@@ -782,17 +976,44 @@ def recommend_actions(
     if schema.get("domain") == "agriculture" and outcome and "yield" in str(outcome).lower():
         blocked.update(c for c in work.columns if str(c).lower() in {"production", "yield"})
     drivers = [c for c in (roles.get("drivers") or []) if c in work.columns and c not in blocked]
-    change_column = change_column or next((c for c in drivers if c != hold_column), None)
-    if not change_column:
+    candidates = [change_column] if change_column else [c for c in drivers if c != hold_column]
+    if not candidates:
         return {
             "error": "Need a driver column that can change inside the historical operating range.",
             "schema": schema,
         }
 
+    rejected = []
+    chosen = None
+    data = None
+    invalid_note = None
+    for candidate in candidates:
+        cols = [outcome, candidate] + ([hold_column] if hold_column and hold_column in work.columns else [])
+        trial = work[cols].apply(numeric).dropna()
+        note = None
+        if _looks_like_percent(candidate, trial[candidate] if candidate in trial.columns else pd.Series(dtype=float)):
+            valid = trial[candidate].between(0, 100)
+            invalid = int((~valid).sum())
+            if invalid:
+                note = f"{invalid:,} records of {candidate} sit outside 0 to 100 and were rejected."
+                trial = trial.loc[valid]
+            if trial.empty or float(valid.mean() if len(valid) else 0) < 0.8:
+                rejected.append(f"{candidate} is not a usable percentage: too many values fall outside 0 to 100.")
+                continue
+        if len(trial) < 20:
+            rejected.append(f"{candidate} does not have 20 complete records inside the valid range.")
+            continue
+        chosen = candidate
+        data = trial
+        invalid_note = note
+        change_column = candidate
+        break
+    if chosen is None or data is None:
+        return {
+            "error": " ".join(rejected) or "No driver stayed inside a valid operating range.",
+            "schema": schema,
+        }
     cols = [outcome, change_column] + ([hold_column] if hold_column and hold_column in work.columns else [])
-    data = work[cols].apply(numeric).dropna()
-    if len(data) < 20:
-        return {"error": "Need at least 20 complete records to recommend a constrained change.", "schema": schema}
 
     envelope = {}
     for col in cols:
@@ -826,6 +1047,33 @@ def recommend_actions(
     best_pred, best_value = scored[0]
     current_pred = float(coef[0] + np.dot(coef[1:], [baseline_change] + ([baseline_hold] if baseline_hold is not None else [])))
     delta = best_pred - current_pred
+    uncertainty = 1.96 * sigma
+    if abs(delta) < uncertainty:
+        # A user-selected driver that cannot beat its own uncertainty is not a recommendation.
+        if len(candidates) == 1:
+            return {
+                "error": (
+                    f"No recommendation for {change_column}: the expected {outcome} change is {_fmt(delta)}, "
+                    f"smaller than the residual uncertainty ±{_fmt(uncertainty)}."
+                ),
+                "schema": schema,
+                "rejected_driver": change_column,
+            }
+        rejected.append(
+            f"{change_column} was skipped because its expected change {_fmt(delta)} is smaller than uncertainty ±{_fmt(uncertainty)}."
+        )
+        for candidate in candidates:
+            if candidate == change_column:
+                continue
+            retry = recommend_actions(df, schema, filename, hold_column=hold_column, change_column=candidate)
+            if "error" not in retry:
+                retry["limits"] = list(retry.get("limits") or []) + rejected
+                return retry
+            rejected.append(retry["error"])
+        return {
+            "error": "No constrained change has an expected effect larger than its uncertainty. " + " ".join(rejected),
+            "schema": schema,
+        }
 
     vocab = schema["vocab"]
     hold_text = (
@@ -840,8 +1088,10 @@ def recommend_actions(
     expected = (
         f"Expected {outcome} change is {_fmt(delta)} "
         f"(from {_fmt(current_pred)} to {_fmt(best_pred)}), "
-        f"with residual uncertainty ±{_fmt(1.96 * sigma)}."
+        f"with residual uncertainty ±{_fmt(uncertainty)}."
     )
+    if invalid_note:
+        expected += " " + invalid_note
     falsify = (
         f"This recommendation is falsified if {change_column} is moved inside that range "
         f"and {outcome} does not move in the expected direction over the next closed period, "
@@ -863,7 +1113,7 @@ def recommend_actions(
             "change_to": _round(best_value),
             "predicted_outcome": _round(best_pred),
             "expected_change": _round(delta),
-            "uncertainty": _round(1.96 * sigma),
+            "uncertainty": _round(uncertainty),
         },
         "action": action,
         "expected": expected,
@@ -871,7 +1121,18 @@ def recommend_actions(
         "questions": questions,
         "summary": action + " " + expected,
         "inside_historical_range": True,
+        "limits": [invalid_note] if invalid_note else [],
     }
+
+
+def _looks_like_percent(name: str, series: pd.Series) -> bool:
+    text = str(name).lower()
+    if any(token in text for token in ("percent", "percentage", "pct", "%")):
+        return True
+    values = pd.to_numeric(series, errors="coerce").dropna()
+    if values.empty:
+        return False
+    return bool(values.between(0, 100).mean() > 0.95 and values.max() <= 100 and "share" in text)
 
 
 def _jsonable(value):

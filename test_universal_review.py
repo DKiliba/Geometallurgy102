@@ -72,10 +72,16 @@ class UniversalReviewTests(unittest.TestCase):
         self.assertTrue(recon["checks"])
         titles = " ".join(check["title"] for check in recon["checks"]).lower()
         self.assertTrue("stream" in titles or "blend" in titles or "share" in titles)
-        interpretation = interpret_period(self.geomet, schema, "geomet.csv")
+        interpretation = interpret_period(self.geomet, schema, "geomet.csv", frequency="Monthly", selected_period="2025-07-01")
         self.assertIn("finding", interpretation)
         self.assertTrue(interpretation["finding"])
         self.assertNotIn("error", interpretation)
+        self.assertEqual(interpretation["comparison"]["period_label"], "Jun 2025")
+        self.assertTrue(interpretation["comparison"]["latest_partial"])
+        self.assertNotEqual(interpretation["comparison"]["change_pct"], -46.5)
+        fines = recommend_actions(self.geomet, schema, "geomet.csv", change_column="Percentage_fines")
+        self.assertIn("error", fines)
+        self.assertIn("uncertainty", fines["error"].lower())
 
     def test_telecom_dataset_stays_in_telecom_language(self):
         if self.telecom is None:
@@ -98,10 +104,16 @@ class UniversalReviewTests(unittest.TestCase):
         recs = recommend_actions(self.telecom, schema, "lte.csv")
         if "error" not in recs:
             self.assertTrue(recs["inside_historical_range"])
+            self.assertGreaterEqual(
+                abs(recs["recommendation"]["expected_change"]),
+                recs["recommendation"]["uncertainty"],
+            )
             change_to = recs["recommendation"]["change_to"]
             env = recs["envelope"][recs["change_column"]]
             self.assertGreaterEqual(change_to, env["p05"] - 1e-6)
             self.assertLessEqual(change_to, env["p95"] + 1e-6)
+        else:
+            self.assertIn("uncertainty", recs["error"].lower())
 
     def test_agriculture_dataset_stays_in_agriculture_language(self):
         if self.agri is None:
@@ -113,13 +125,20 @@ class UniversalReviewTests(unittest.TestCase):
         self.assertNotIn("error", interpretation)
         self.assertIn("Agriculture", interpretation["finding"])
         self.assertNotIn("grind", interpretation["finding"].lower())
+        self.assertEqual(interpretation["comparison"]["frequency"], "Yearly")
+        self.assertIsNone(interpretation["comparison"]["year_ago_change_pct"])
         recon = reconcile_streams(self.agri, schema, "crop_yield.csv")
         kinds = {check["kind"] for check in recon.get("checks") or []}
         self.assertTrue(kinds)
         forecast = dated_forecast(self.agri, schema, "crop_yield.csv", frequency="Monthly", horizon=3)
         self.assertNotIn("error", forecast)
+        self.assertEqual(forecast["frequency"], "Yearly")
+        self.assertGreater(forecast["expected"], 50)
         recs = recommend_actions(self.agri, schema, "crop_yield.csv")
-        self.assertNotIn("error", recs)
+        if "error" in recs:
+            self.assertIn("uncertainty", recs["error"].lower())
+        else:
+            self.assertGreaterEqual(abs(recs["recommendation"]["expected_change"]), recs["recommendation"]["uncertainty"])
 
     def test_project_pack_and_shared_review_do_not_need_a_model(self):
         source = self.geomet if self.geomet is not None else self.agri

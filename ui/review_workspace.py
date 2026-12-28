@@ -24,10 +24,191 @@ from modules.review_engine import (
 )
 from modules.review_schema import infer_schema
 from modules.report_pdf import text_to_pdf_bytes
-from ui.theme import apply_plotly_theme, render_page_intro
+from ui.theme import render_page_intro
 
 
 REVIEW_STATE = "review_workspace"
+
+DISPLAY_LABELS = {
+    "driver": "Driver",
+    "current": "Current",
+    "previous": "Previous",
+    "change": "Change",
+    "change_pct": "Change (%)",
+    "correlation_with_outcome": "Correlation with outcome",
+    "from_stream": "From stream",
+    "to_stream": "To stream",
+    "rows_checked": "Rows checked",
+    "median_retained_pct": "Median retained (%)",
+    "median_gap": "Median gap",
+    "median_gap_pct": "Median gap (%)",
+    "rows_outside_tolerance": "Rows outside tolerance",
+    "unit_note": "Unit note",
+    "median_sum": "Median sum",
+    "target_sum": "Target sum",
+    "median_recovery_pct": "Median recovery (%)",
+    "impossible_rows": "Impossible rows",
+    "median_dl": "Median downlink",
+    "median_ul": "Median uplink",
+    "median_total": "Median total",
+    "negative_rows": "Negative rows",
+    "from_value": "From value",
+    "to_value": "To value",
+    "row": "Row",
+    "p05": "5th percentile",
+    "p50": "Median",
+    "p95": "95th percentile",
+    "min": "Minimum",
+    "max": "Maximum",
+    "reviewer": "Reviewer",
+    "decision": "Decision",
+    "text": "Note",
+    "at": "Recorded",
+    "pack_version": "Pack version",
+}
+
+
+def _review_theme():
+    st.markdown('<div class="rv-root"></div>', unsafe_allow_html=True)
+    st.markdown(
+        """
+<style>
+.stApp:has(.rv-root), [data-testid="stAppViewContainer"]:has(.rv-root),
+.main:has(.rv-root), .main .block-container:has(.rv-root) {
+ background:#081321 !important; color:#e6edf5 !important;
+}
+.main:has(.rv-root) h1, .main:has(.rv-root) h2, .main:has(.rv-root) h3,
+.main:has(.rv-root) h4, .main:has(.rv-root) label, .main:has(.rv-root) p,
+.main:has(.rv-root) [data-testid="stMarkdownContainer"],
+.main:has(.rv-root) [data-testid="stMarkdownContainer"] p,
+.main:has(.rv-root) [data-testid="stMarkdownContainer"] li,
+.main:has(.rv-root) [data-testid="stWidgetLabel"],
+.main:has(.rv-root) [data-testid="stWidgetLabel"] *,
+.main:has(.rv-root) [data-testid="stCaptionContainer"],
+.main:has(.rv-root) [data-testid="stCaptionContainer"] p {color:#e6edf5 !important;}
+.main:has(.rv-root) [data-testid="stCaptionContainer"] p {color:#a9b9cc !important;}
+.main:has(.rv-root) .da-page-intro, .main:has(.rv-root) .da-app-header {
+ background:#101f33 !important; border-color:#29405b !important;
+}
+html body .stApp:has(.rv-root) .main h1,
+html body .stApp:has(.rv-root) .main h2,
+html body .stApp:has(.rv-root) .main h3,
+html body .stApp:has(.rv-root) .main .da-page-intro h1,
+html body .stApp:has(.rv-root) .main [data-testid="stHeading"] h1,
+html body .stApp:has(.rv-root) .main [data-testid="stHeading"] h2,
+html body .stApp:has(.rv-root) .main [data-testid="stHeading"] h3 {
+ color:#e6edf5 !important; -webkit-text-fill-color:#e6edf5 !important;
+}
+.main:has(.rv-root) .da-page-intro h1, .main:has(.rv-root) .da-page-intro p,
+.main:has(.rv-root) .da-app-title, .main:has(.rv-root) .da-app-subtitle {
+ color:#e6edf5 !important; -webkit-text-fill-color:#e6edf5 !important;
+}
+.main:has(.rv-root) .stSlider,
+.main:has(.rv-root) .stSlider div,
+.main:has(.rv-root) .stSlider span,
+.main:has(.rv-root) [data-testid="stSlider"] div,
+.main:has(.rv-root) [data-testid="stSlider"] span,
+.main:has(.rv-root) [data-testid="stThumbValue"],
+.main:has(.rv-root) [data-testid="stTickBarMin"],
+.main:has(.rv-root) [data-testid="stTickBarMax"] {
+ color:#e6edf5 !important; -webkit-text-fill-color:#e6edf5 !important;
+}
+.main:has(.rv-root) [data-testid="stTickBarMin"],
+.main:has(.rv-root) [data-testid="stTickBarMax"],
+.main:has(.rv-root) [data-testid="stThumbValue"] {
+ background:#142840 !important; background-color:#142840 !important;
+}
+.main:has(.rv-root) .stPlotlyChart, .main:has(.rv-root) .js-plotly-plot,
+.main:has(.rv-root) .plot-container {max-width:100% !important;}
+.main:has(.rv-root) [data-testid="stMetric"] {
+ background:#101f33 !important; border:1px solid #29405b !important;
+}
+.main:has(.rv-root) [data-testid="stMetricValue"],
+.main:has(.rv-root) [data-testid="stMetricLabel"] {color:#e6edf5 !important;}
+.main:has(.rv-root) [data-testid="stMetricLabel"] {
+ white-space:normal !important; overflow:visible !important; text-overflow:clip !important;
+}
+.main:has(.rv-root) input, .main:has(.rv-root) textarea,
+.main:has(.rv-root) [data-baseweb="input"], .main:has(.rv-root) [data-baseweb="base-input"] {
+ background:#101f33 !important; color:#e6edf5 !important; border-color:#36516e !important;
+ -webkit-text-fill-color:#e6edf5 !important;
+}
+.main:has(.rv-root) [data-testid="stSelectbox"] [data-baseweb="select"] > div,
+.main:has(.rv-root) [data-testid="stMultiSelect"] [data-baseweb="select"] > div {
+ background:#101f33 !important; color:#e6edf5 !important; border-color:#36516e !important;
+}
+.main:has(.rv-root) [data-testid="stSelectbox"] span,
+.main:has(.rv-root) [data-testid="stSelectbox"] div {color:#e6edf5 !important; -webkit-text-fill-color:#e6edf5 !important;}
+.main:has(.rv-root) .stButton > button {
+ background:#142840 !important; color:#fff !important; border:1px solid #36516e !important;
+}
+.main:has(.rv-root) button[kind="primary"],
+.main:has(.rv-root) button[data-testid="baseButton-primary"] {
+ background:#1769b0 !important; color:#fff !important; border:1px solid #3b9eff !important;
+}
+.main:has(.rv-root) .stButton > button p, .main:has(.rv-root) .stButton > button span {color:#fff !important;}
+.main:has(.rv-root) [data-testid="stAlert"] {background:#102a40 !important; color:#e6edf5 !important;}
+.main:has(.rv-root) .stPlotlyChart {
+ background:#101f33 !important; border:1px solid #29405b !important;
+}
+.main:has(.rv-root) [data-testid="stFileUploader"] {background:#101f33 !important; border-color:#36516e !important;}
+.rv-table-wrap {overflow:auto; background:#101f33; border:1px solid #29405b; border-radius:12px; margin:8px 0 12px;}
+.rv-table {width:100%; border-collapse:collapse; font-size:13px; color:#e6edf5;}
+.rv-table th {text-align:left; background:#142840; color:#b7c6d8; font-weight:600; padding:10px 12px; white-space:nowrap;}
+.rv-table td {padding:9px 12px; border-bottom:1px solid #22364d; color:#e6edf5; white-space:nowrap;}
+</style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def _label(name) -> str:
+    text = str(name)
+    if text in DISPLAY_LABELS:
+        return DISPLAY_LABELS[text]
+    return text.replace("_", " ")
+
+
+def _cell(value) -> str:
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return "—"
+    if isinstance(value, (int,)) and not isinstance(value, bool):
+        return f"{value:,}"
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if abs(number) >= 100:
+        return f"{number:,.1f}"
+    return f"{number:,.2f}"
+
+
+def _html_table(rows, columns=None):
+    frame = rows if isinstance(rows, pd.DataFrame) else pd.DataFrame(rows)
+    if frame.empty:
+        return
+    cols = list(columns or frame.columns)
+    head = "".join(f"<th>{_label(c)}</th>" for c in cols)
+    body = []
+    for rec in frame[cols].itertuples(index=False, name=None):
+        body.append("<tr>" + "".join(f"<td>{_cell(v)}</td>" for v in rec) + "</tr>")
+    st.markdown(
+        '<div class="rv-table-wrap"><table class="rv-table"><thead><tr>'
+        + head + "</tr></thead><tbody>" + "".join(body) + "</tbody></table></div>",
+        unsafe_allow_html=True,
+    )
+
+
+def _dark_chart(fig):
+    fig.update_layout(
+        paper_bgcolor="#101f33",
+        plot_bgcolor="#101f33",
+        font=dict(color="#e6edf5"),
+        legend=dict(bgcolor="rgba(16,31,51,0.9)", font=dict(color="#e6edf5")),
+        xaxis=dict(gridcolor="#29405b", color="#e6edf5", tickfont=dict(color="#e6edf5")),
+        yaxis=dict(gridcolor="#29405b", color="#e6edf5", tickfont=dict(color="#e6edf5")),
+    )
+    return fig
 
 
 def _active_df():
@@ -57,6 +238,7 @@ def _schema(df):
 
 
 def _need_data(page_title, intro):
+    _review_theme()
     render_page_intro(page_title, intro)
     df = _active_df()
     if df is None or df.empty:
@@ -99,6 +281,17 @@ def render_period_findings(df, config=None, frequency=None, selected_period=None
 
     state = _state()
     st.markdown(
+        """
+<style>
+.rv-table-wrap {overflow:auto; background:#101f33; border:1px solid #29405b; border-radius:12px; margin:8px 0 12px;}
+.rv-table {width:100%; border-collapse:collapse; font-size:13px; color:#e6edf5;}
+.rv-table th {text-align:left; background:#142840; color:#b7c6d8; font-weight:600; padding:10px 12px; white-space:nowrap;}
+.rv-table td {padding:9px 12px; border-bottom:1px solid #22364d; color:#e6edf5; white-space:nowrap;}
+</style>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.markdown(
         '<div class="gd-section"><div class="gd-section-title">Period findings</div>'
         '<div class="gd-section-note">Compared with the previous closed period and the same period last year</div></div>',
         unsafe_allow_html=True,
@@ -111,12 +304,24 @@ def render_period_findings(df, config=None, frequency=None, selected_period=None
         return
 
     comparison = result["comparison"]
+    if comparison.get("latest_partial") and not comparison.get("partial"):
+        st.caption(
+            "The latest period is partial, so these findings use the last complete period. "
+            "A partial period is labeled when it is the one being compared."
+        )
+    if comparison.get("partial"):
+        st.caption(
+            f"{comparison.get('period_label')} is a partial period. "
+            + ("The change compares the same days of the previous period." if comparison.get("same_days") else "")
+        )
+    previous_label = "Change vs previous year" if comparison.get("frequency") == "Yearly" else "Change vs previous"
     cards = [
         (comparison.get("outcome") or "Primary measure", _show(comparison.get("current"))),
-        ("Change vs previous", _show(comparison.get("change_pct"), suffix="%")),
-        ("Change vs last year", _show(comparison.get("year_ago_change_pct"), suffix="%")),
+        (previous_label, _show(comparison.get("change_pct"), suffix="%")),
         ("Pattern", comparison.get("pattern") or "—"),
     ]
+    if comparison.get("frequency") != "Yearly":
+        cards.insert(2, ("Change vs last year", _show(comparison.get("year_ago_change_pct"), suffix="%")))
     html = ['<div class="gd-kpis">']
     for label_text, value in cards:
         html.append(
@@ -128,7 +333,7 @@ def render_period_findings(df, config=None, frequency=None, selected_period=None
 
     drivers = result.get("drivers") or []
     if drivers:
-        st.dataframe(pd.DataFrame(drivers), use_container_width=True, hide_index=True)
+        _html_table(drivers)
     for limit in result.get("limits") or []:
         st.caption(limit)
 
@@ -201,13 +406,13 @@ def page_reconciliation():
         st.subheader(check.get("title") or check.get("kind"))
         rows = check.get("rows")
         if rows:
-            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+            _html_table(rows)
         else:
             show = {k: v for k, v in check.items() if k not in {"kind", "title", "exceptions", "columns"}}
-            st.dataframe(pd.DataFrame([show]), use_container_width=True, hide_index=True)
+            _html_table([show])
         if check.get("exceptions"):
             st.caption("Rows that break the close")
-            st.dataframe(pd.DataFrame(check["exceptions"]), use_container_width=True, hide_index=True)
+            _html_table(check["exceptions"])
 
 
 def page_dated_forecast():
@@ -229,13 +434,13 @@ def page_dated_forecast():
     horizon = c1.slider("Horizon (periods)", 1, 18, 6)
     inferred = "Monthly"
     try:
-        from modules.review_engine import _frequency_for
+        from modules.review_engine import detect_time_grain
         from modules.review_schema import schema_dates
         dates = schema_dates(df, schema)
-        inferred = _frequency_for(dates, None)
+        inferred = detect_time_grain(dates)
     except Exception:
         inferred = "Monthly"
-    freq_options = ["Daily", "Weekly", "Monthly"]
+    freq_options = ["Daily", "Weekly", "Monthly", "Yearly"]
     frequency = c2.selectbox("Period", freq_options, index=freq_options.index(inferred) if inferred in freq_options else 2)
     method = c3.selectbox("Method", ["exponential", "arima"])
     target = st.number_input("Target", value=0.0, format="%.4f")
@@ -267,7 +472,10 @@ def page_dated_forecast():
     m1.metric("Expected", _show(result.get("expected")))
     m2.metric("Low", _show(result.get("low")))
     m3.metric("High", _show(result.get("high")))
-    m4.metric("Chance of missing target", _show(result.get("miss_probability_pct"), suffix="%"))
+    m4.metric("Miss chance", _show(result.get("miss_probability_pct"), suffix="%"))
+    st.caption("Miss chance is the chance of missing the target.")
+    for warning in result.get("warnings") or []:
+        st.warning(warning)
     st.write(result.get("summary"))
     hist = pd.DataFrame(result.get("history") or [])
     fut = pd.DataFrame(result.get("forecast") or [])
@@ -279,19 +487,28 @@ def page_dated_forecast():
         fig.add_trace(go.Scatter(x=fut["date"], y=fut["high"], line=dict(width=0), showlegend=False))
         fig.add_trace(go.Scatter(x=fut["date"], y=fut["low"], fill="tonexty", name="Backtested band"))
         if result.get("target") is not None:
-            fig.add_hline(y=result["target"], line_dash="dash", annotation_text="Target")
+            fig.add_hline(
+                y=result["target"],
+                line_dash="dash",
+                annotation_text="Target",
+                annotation_position="top left",
+            )
     fig.update_layout(
         title=f"{result.get('column')} dated forecast",
         xaxis_title="Date",
         yaxis_title=result.get("column"),
         height=420,
     )
-    apply_plotly_theme(fig)
-    fig.update_layout(title=f"{result.get('column')} dated forecast")
+    _dark_chart(fig)
+    fig.update_layout(
+        title=dict(text=f"{result.get('column')} dated forecast", font=dict(color="#e6edf5")),
+        legend=dict(orientation="h", yanchor="top", y=-0.28, x=0, font=dict(color="#e6edf5")),
+        margin=dict(l=36, r=28, t=48, b=96),
+    )
     st.plotly_chart(fig, use_container_width=True)
     st.markdown(
         "<style>div[data-testid='stMetric']{overflow-wrap:anywhere} "
-        "@media(max-width:768px){[data-testid='stPlotlyChart'], .js-plotly-plot{max-width:100% !important;}}</style>",
+        "@media(max-width:768px){[data-testid='stPlotlyChart'], .js-plotly-plot, .plot-container{max-width:100% !important; overflow:hidden !important;}}</style>",
         unsafe_allow_html=True,
     )
     backtest = result.get("backtest") or {}
@@ -340,7 +557,8 @@ def page_recommendations():
     st.info(result.get("falsify"))
     env = result.get("envelope") or {}
     if env:
-        st.dataframe(pd.DataFrame(env).T, use_container_width=True)
+        env_frame = pd.DataFrame(env).T.reset_index().rename(columns={"index": "Measure"})
+        _html_table(env_frame)
     st.caption("Questions this file can support:")
     for question in result.get("questions") or []:
         st.markdown(f"- {question}")
@@ -349,6 +567,14 @@ def page_recommendations():
 def _current_project(df):
     state = _state()
     schema = state.get("schema") or (infer_schema(df, _filename()) if df is not None else None)
+    if df is not None and not df.empty and not state.get("finding"):
+        config = st.session_state.get("gd_config") or {}
+        interpretation = state.get("interpretation") or interpret_period(
+            df, schema, _filename(), frequency=config.get("frequency"),
+        )
+        state["interpretation"] = interpretation
+        state["finding"] = interpretation.get("finding")
+        state["schema"] = schema
     return build_project(
         df,
         filename=_filename(),
@@ -365,6 +591,7 @@ def _current_project(df):
 
 
 def page_project_pack():
+    _review_theme()
     render_page_intro(
         "Project and pack",
         "Save the review, reopen it later, append new rows, and export a management pack without training a model.",
@@ -437,6 +664,7 @@ def page_project_pack():
 
 
 def page_shared_review():
+    _review_theme()
     render_page_intro(
         "Shared review",
         "Freeze a versioned pack so a second person can read the same findings and record agreement or a challenge.",
@@ -486,7 +714,7 @@ def page_shared_review():
 
     notes = pack.get("review_notes") or []
     if notes:
-        st.dataframe(pd.DataFrame(notes), use_container_width=True, hide_index=True)
+        _html_table(notes)
     else:
         st.info("No reviewer notes yet.")
 
