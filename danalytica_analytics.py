@@ -10850,6 +10850,8 @@ def generate_comprehensive_report():
         mime="application/json",
         key="download_study_file",
     )
+    from ui.review_workspace import render_report_pack_section
+    render_report_pack_section()
     restored_file = st.file_uploader("Restore a study file", type=["json"], key="restore_study_file")
     if restored_file is not None:
         try:
@@ -10862,12 +10864,12 @@ def generate_comprehensive_report():
             st.error(str(exc))
 
     # Check if we have the required data
-    if not st.session_state.get('df') is not None:
-        st.error("❌ No data available. Please upload and process data first.")
+    if st.session_state.get('df') is None and st.session_state.get('processed_df') is None:
+        st.info("Upload a dataset to build the model report. The management pack also needs uploaded data.")
         return None
     
-    if not st.session_state.get('best_model') is not None:
-        st.info("Train a model on Machine Learning to add it to the downloadable report. A fitted variogram stays in the saved study above after Geostatistics has been run.")
+    if st.session_state.get('best_model') is None:
+        st.info("Train a model on Machine Learning to add it to the downloadable report. A fitted variogram stays in the saved study above after Geostatistics has been run. The management pack above does not need a trained model.")
         return None
     
     try:
@@ -15467,6 +15469,11 @@ PAGE_LABELS = {
     "📋 Workflow Templates": "Workflows",
     "🔧 Feature Engineering": "Feature engineering",
     "📊 General Dashboard": "General dashboard",
+    "🧭 Reconciliation": "Reconciliation",
+    "📅 Dated Forecast": "Dated forecast",
+    "✅ Recommendations": "Recommendations",
+    "💾 Project and Pack": "Project and pack",
+    "👥 Shared Review": "Shared review",
     "📊 Visualizations": "Charts",
     "📈 Statistics": "Statistics",
     "🎯 Process Control": "Process control",
@@ -15512,6 +15519,10 @@ def main():
         nav_sections = {
             "Data": ["📤 Data Upload & Cleaning", "📋 Workflow Templates", "🔧 Feature Engineering"],
             "Explore": ["📊 General Dashboard", "📊 Visualizations", "📈 Statistics", "🎯 Process Control"],
+            "Review": [
+                "🧭 Reconciliation", "📅 Dated Forecast", "✅ Recommendations",
+                "💾 Project and Pack", "👥 Shared Review",
+            ],
             "Model": [
                 "🤖 Machine Learning", "📊 Insight Dashboard", "🤖 ML Workbench", "🔮 Predictions",
                 "🧠 Reverse Engineering", "📈 Forecasting", "📡 Model Monitoring",
@@ -15560,6 +15571,21 @@ def main():
     elif page == "📊 General Dashboard":
         from ui.general_dashboard import render_general_dashboard
         render_general_dashboard()
+    elif page == "🧭 Reconciliation":
+        from ui.review_workspace import page_reconciliation
+        page_reconciliation()
+    elif page == "📅 Dated Forecast":
+        from ui.review_workspace import page_dated_forecast
+        page_dated_forecast()
+    elif page == "✅ Recommendations":
+        from ui.review_workspace import page_recommendations
+        page_recommendations()
+    elif page == "💾 Project and Pack":
+        from ui.review_workspace import page_project_pack
+        page_project_pack()
+    elif page == "👥 Shared Review":
+        from ui.review_workspace import page_shared_review
+        page_shared_review()
     elif page == "📊 Visualizations":
         page_visualizations()
     elif page == "📈 Statistics":
