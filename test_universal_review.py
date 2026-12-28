@@ -98,9 +98,12 @@ class UniversalReviewTests(unittest.TestCase):
         recon = reconcile_streams(self.telecom, schema, "lte.csv")
         self.assertNotIn("error", recon)
         forecast = dated_forecast(self.telecom, schema, "lte.csv", frequency="Daily", horizon=5)
-        self.assertNotIn("error", forecast)
-        self.assertTrue(forecast["forecast"][0]["date"])
-        self.assertIsNotNone(forecast["miss_probability_pct"])
+        if "error" in forecast:
+            self.assertIn("skips calendar periods", forecast["error"])
+        else:
+            self.assertTrue(forecast["forecast"][0]["date"])
+            self.assertIsNotNone(forecast["miss_probability_pct"])
+            self.assertNotEqual(forecast.get("frequency"), "Daily")
         recs = recommend_actions(self.telecom, schema, "lte.csv")
         if "error" not in recs:
             self.assertTrue(recs["inside_historical_range"])
@@ -162,9 +165,10 @@ class UniversalReviewTests(unittest.TestCase):
         updated = add_review_note(loaded, "Alex", "Challenge", "Please check the missing periods.")
         self.assertEqual(updated["pack_version"], 2)
         self.assertEqual(updated["review_notes"][-1]["decision"], "Challenge")
-        extra = source.head(5).copy()
+        extra = source.tail(5).copy()
         combined = append_new_rows(source.head(20), extra, infer_schema(source, "review.csv"))
-        self.assertGreaterEqual(len(combined), 20)
+        self.assertGreater(len(combined), 20)
+        self.assertEqual(len(combined), 25)
 
     def test_general_table_does_not_use_mining_terms(self):
         df = pd.DataFrame({
@@ -178,6 +182,35 @@ class UniversalReviewTests(unittest.TestCase):
         finding = interpret_period(df, schema, "operations.csv")["finding"].lower()
         for word in ("recovery", "grind", "ore", "cil", "sag"):
             self.assertNotIn(word, finding)
+
+    def test_filename_does_not_override_column_evidence(self):
+        df = pd.DataFrame({
+            "Date": pd.date_range("2024-01-01", periods=12, freq="D"),
+            "output": range(12),
+            "input": [v + 1 for v in range(12)],
+        })
+        schema = infer_schema(df, "mining.csv")
+        self.assertEqual(schema["domain"], "general")
+        self.assertFalse(schema["mining_supported"])
+
+    def test_pack_hash_and_append_keep_distinct_rows(self):
+        df = pd.DataFrame({
+            "Date": pd.date_range("2024-01-01", periods=4, freq="D"),
+            "measure": [1.0, 2.0, 3.0, 4.0],
+            "note": ["a", "b", "c", "d"],
+        })
+        project = run_full_review(df, filename="review.csv")
+        pack = freeze_pack(project)
+        loaded = load_pack(json.dumps(pack))
+        self.assertEqual(loaded["hash"], pack["hash"])
+        tampered = dict(pack)
+        tampered["pack_version"] = 9
+        with self.assertRaises(ValueError):
+            load_pack(tampered)
+        incoming = df.iloc[[0]].copy()
+        incoming["note"] = "changed"
+        combined = append_new_rows(df, incoming, infer_schema(df, "review.csv"))
+        self.assertEqual(len(combined), 5)
 
 
 if __name__ == "__main__":

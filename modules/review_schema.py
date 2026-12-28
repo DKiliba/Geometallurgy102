@@ -155,10 +155,7 @@ def _column_tokens(name: str) -> set[str]:
 
 def _score_domain(names: list[str], filename: str | None = None) -> tuple[str, dict[str, int]]:
     scores = {domain: 0 for domain in DOMAIN_WORDS}
-    blob = list(names)
-    if filename:
-        blob.append(re.sub(r"[_\-.]+", " ", str(filename)))
-    for name in blob:
+    for name in names:
         found = _column_tokens(name)
         for domain, words in DOMAIN_WORDS.items():
             scores[domain] += len(found & words)

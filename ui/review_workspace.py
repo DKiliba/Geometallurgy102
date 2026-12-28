@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 
 import pandas as pd
@@ -177,7 +178,7 @@ def _cell(value) -> str:
     try:
         number = float(value)
     except (TypeError, ValueError):
-        return str(value)
+        return html.escape(str(value))
     if abs(number) >= 100:
         return f"{number:,.1f}"
     return f"{number:,.2f}"
@@ -188,7 +189,7 @@ def _html_table(rows, columns=None):
     if frame.empty:
         return
     cols = list(columns or frame.columns)
-    head = "".join(f"<th>{_label(c)}</th>" for c in cols)
+    head = "".join(f"<th>{html.escape(_label(c))}</th>" for c in cols)
     body = []
     for rec in frame[cols].itertuples(index=False, name=None):
         body.append("<tr>" + "".join(f"<td>{_cell(v)}</td>" for v in rec) + "</tr>")
@@ -231,9 +232,10 @@ def _schema(df):
     state = _state()
     token = (st.session_state.get("uploaded_file_token"), _filename(), tuple(map(str, df.columns)), len(df))
     if state.get("schema_token") != token:
+        for key in ("interpretation", "finding", "finding_edited", "finding_identity", "reconciliation", "forecast", "recommendations"):
+            state.pop(key, None)
         state["schema"] = infer_schema(df, _filename())
         state["schema_token"] = token
-        state.pop("interpretation", None)
     return state["schema"]
 
 
@@ -251,13 +253,13 @@ def _schema_banner(schema):
     roles = schema.get("roles") or {}
     vocab = schema.get("vocab") or {}
     bits = [
-        f"Inferred domain: **{schema.get('domain_label', 'Uploaded operations')}**",
-        f"Primary measure: **{roles.get('outcome') or vocab.get('outcome', 'none')}**",
+        f"Inferred domain: **{html.escape(str(schema.get('domain_label', 'Uploaded operations')))}**",
+        f"Primary measure: **{html.escape(str(roles.get('outcome') or vocab.get('outcome', 'none')))}**",
     ]
     if roles.get("volume"):
-        bits.append(f"Volume: **{roles['volume']}**")
+        bits.append(f"Volume: **{html.escape(str(roles['volume']))}**")
     if roles.get("date") or schema.get("date"):
-        bits.append(f"Date: **{schema.get('date')}**")
+        bits.append(f"Date: **{html.escape(str(schema.get('date')))}**")
     st.caption(" · ".join(bits) + ". Column roles come from the uploaded file, not from a fixed industry template.")
     st.caption("Labels follow the uploaded columns. Domain-specific terms appear only when those columns support them.")
 
@@ -268,6 +270,8 @@ def render_period_findings(df, config=None, frequency=None, selected_period=None
         return
     try:
         schema = infer_schema(df, _filename())
+        if config and config.get("date") and config.get("date") in df.columns:
+            schema["date"] = config.get("date")
         freq = None
         if config and config.get("date"):
             freq = frequency or config.get("frequency")
@@ -325,8 +329,8 @@ def render_period_findings(df, config=None, frequency=None, selected_period=None
     html = ['<div class="gd-kpis">']
     for label_text, value in cards:
         html.append(
-            f'<div class="gd-kpi"><div class="gd-kpi-label">{label_text}</div>'
-            f'<div class="gd-kpi-value" style="font-size:22px;white-space:normal">{value}</div></div>'
+            f'<div class="gd-kpi"><div class="gd-kpi-label">{html.escape(str(label_text))}</div>'
+            f'<div class="gd-kpi-value" style="font-size:22px;white-space:normal">{html.escape(str(value))}</div></div>'
         )
     html.append("</div>")
     st.markdown("".join(html), unsafe_allow_html=True)
@@ -338,7 +342,7 @@ def render_period_findings(df, config=None, frequency=None, selected_period=None
         st.caption(limit)
 
     generated = result.get("finding") or ""
-    identity = f"{_filename()}::{comparison.get('period_label')}::{comparison.get('outcome')}"
+    identity = f"{st.session_state.get('uploaded_file_token')}::{_filename()}::{comparison.get('period_label')}::{comparison.get('outcome')}"
     if state.get("finding_identity") != identity:
         state["finding_identity"] = identity
         state["finding_edited"] = False
@@ -534,10 +538,15 @@ def page_recommendations():
     outcome = schema["roles"].get("outcome")
     hold_default = schema["roles"].get("volume") or schema["roles"].get("rate")
     change_default = next((c for c in (schema["roles"].get("drivers") or []) if c != hold_default), numbers[0])
-    hold = st.selectbox("Hold this measure", [None] + numbers, index=([None] + numbers).index(hold_default) if hold_default in numbers else 0,
+    hold_choices = [None] + [c for c in numbers if c != outcome]
+    hold = st.selectbox("Hold this measure", hold_choices, index=hold_choices.index(hold_default) if hold_default in hold_choices else 0,
                         format_func=lambda v: "None" if v is None else v)
-    change = st.selectbox("Change this driver", [c for c in numbers if c != outcome],
-                          index=0 if change_default not in numbers else max(0, [c for c in numbers if c != outcome].index(change_default) if change_default in numbers and change_default != outcome else 0))
+    change_choices = [c for c in numbers if c != outcome and c != hold]
+    change = st.selectbox(
+        "Change this driver",
+        change_choices,
+        index=change_choices.index(change_default) if change_default in change_choices else 0,
+    )
     if st.button("Generate constrained recommendation", type="primary"):
         try:
             result = recommend_actions(df, schema, _filename(), hold_column=hold, change_column=change)
@@ -630,6 +639,7 @@ def page_project_pack():
                 combined = append_new_rows(df, incoming, schema)
                 st.session_state.processed_df = combined
                 st.session_state.df = combined
+                st.session_state.uploaded_file_token = None
                 st.success(f"Project now has {len(combined):,} rows.")
                 st.rerun()
             except Exception as exc:
@@ -637,7 +647,8 @@ def page_project_pack():
 
     st.markdown("---")
     restored = st.file_uploader("Restore a saved project", type=["json"], key="review_restore_project")
-    if restored is not None:
+    restore_token = None if restored is None else (restored.name, restored.size)
+    if restored is not None and _state().get("restored_token") != restore_token:
         try:
             project = load_project(restored.getvalue())
         except Exception as exc:
@@ -646,11 +657,13 @@ def page_project_pack():
         table = project.get("_table")
         if table is None:
             st.warning("This project did not embed the source table. Upload the source file, then restore again if needed.")
-        else:
-            st.session_state.df = table
-            st.session_state.processed_df = table
-            st.session_state.uploaded_filename = project.get("filename") or "restored-project.csv"
+            return
+        st.session_state.df = table
+        st.session_state.processed_df = table
+        st.session_state.uploaded_filename = project.get("filename") or "restored-project.csv"
+        st.session_state.uploaded_file_token = None
         state = _state()
+        state["restored_token"] = restore_token
         state["schema"] = project.get("schema")
         state["finding"] = project.get("finding")
         state["interpretation"] = project.get("interpretation")
@@ -691,10 +704,12 @@ def page_shared_review():
 
     uploaded = st.file_uploader("Open a frozen pack", type=["json"], key="review_open_pack")
     pack = state.get("frozen_pack")
-    if uploaded is not None:
+    pack_token = None if uploaded is None else (uploaded.name, uploaded.size)
+    if uploaded is not None and state.get("pack_token") != pack_token:
         try:
             pack = load_pack(uploaded.getvalue())
             state["frozen_pack"] = pack
+            state["pack_token"] = pack_token
         except Exception as exc:
             st.error(str(exc))
             return

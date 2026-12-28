@@ -1562,6 +1562,9 @@ def _export(ds, full, config, kpis, alerts, start, end):
                         "Alert rules": alert_rule_summary(scope, config),
                         "Filtered data": source_records(scope, config),
                     })
+                    finding = (st.session_state.get("review_workspace") or {}).get("finding")
+                    if finding:
+                        sheets["Period finding"] = pd.DataFrame([{"Finding": finding}])
                     data = excel_bytes(sheets)
                     name = f"danalytica-dashboard{suffix}.xlsx"
                     mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

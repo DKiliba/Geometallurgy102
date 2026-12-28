@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import math
+import zlib
 from datetime import datetime, timezone
 from typing import Any
 
@@ -333,7 +334,11 @@ def interpret_period(
 
     current = periods.loc[idx]
     current_partial = bool(partial_flags[idx])
-    previous = periods.loc[idx - 1] if idx > 0 else None
+    previous = None
+    prev_start = previous_period_start(current["period"], freq)
+    prev_hits = periods[periods["period"] == pd.Timestamp(prev_start)]
+    if not prev_hits.empty:
+        previous = prev_hits.iloc[0]
     year_ago = None
     same_days = False
     if current_partial and previous is not None:
@@ -387,7 +392,7 @@ def interpret_period(
     yoy_delta, yoy_pct = _change(current_value, yoy_value)
 
     period_rows = work[_period_index(work["_review_date"], freq) == current["period"]] if "_review_date" in work.columns else work
-    pattern = _pattern(numeric(period_rows[outcome]) if outcome in period_rows.columns else pd.Series(dtype=float), current_value, prev_value)
+    pattern = _pattern(periods[outcome] if outcome in periods.columns else pd.Series(dtype=float), current_value, prev_value)
     missing = _missing_calendar(work["_review_date"], freq)
 
     direction = "fell" if _finite(delta) and delta < 0 else "rose" if _finite(delta) and delta > 0 else "was unchanged"
@@ -505,7 +510,7 @@ def _fmt(value) -> str:
 
 def _filter_dates(df: pd.DataFrame, schema: dict, start=None, end=None) -> pd.DataFrame:
     work, schema = prepare_review_frame(df, schema)
-    if "_review_date" not in work.columns:
+    if "_review_date" not in work.columns or (start is None and end is None):
         return work
     mask = work["_review_date"].notna()
     if start is not None:
@@ -706,6 +711,25 @@ def reconcile_streams(
     }
 
 
+def _has_calendar_gap(series: pd.Series, frequency: str) -> bool:
+    stamps = pd.to_datetime(pd.Index(series.index))
+    if len(stamps) < 2:
+        return False
+    if frequency == "Yearly":
+        expected = pd.period_range(stamps.min(), stamps.max(), freq="Y")
+        present = stamps.to_period("Y")
+    elif frequency == "Monthly":
+        expected = pd.period_range(stamps.min(), stamps.max(), freq="M")
+        present = stamps.to_period("M")
+    elif frequency == "Weekly":
+        expected = pd.period_range(stamps.min(), stamps.max(), freq="W-SUN")
+        present = stamps.to_period("W-SUN")
+    else:
+        expected = pd.date_range(stamps.min(), stamps.max(), freq="D")
+        present = stamps.normalize()
+    return len(expected) != len(pd.Index(present).unique())
+
+
 def _normal_cdf(z: float) -> float:
     return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
 
@@ -750,14 +774,28 @@ def dated_forecast(
     ):
         periods = periods.iloc[:-1].copy()
         grain_note = ((grain_note + " ") if grain_note else "") + "The latest partial period is left out of the forecast."
-    missing = _missing_calendar(work["_review_date"], freq)
-    sparse_note = None
-    if freq != "Yearly" and missing.get("coverage_pct") is not None and missing["coverage_pct"] < 50:
-        sparse_note = (
-            f"Only {missing['coverage_pct']}% of {freq.lower()} calendar periods have a record. "
-            "The forecast uses the periods that were uploaded and does not invent the missing ones."
-        )
     series = periods.set_index("period")[column].astype(float).dropna()
+    if _has_calendar_gap(series, freq):
+        coarser = {"Daily": "Weekly", "Weekly": "Monthly", "Monthly": "Yearly"}.get(freq)
+        if coarser:
+            stepped = dated_forecast(
+                df, schema, filename, column=column, horizon=horizon, frequency=coarser,
+                target=target, planned_driver=planned_driver, planned_value=planned_value, method=method,
+            )
+            if "error" not in stepped:
+                note = (
+                    f"The {freq.lower()} history skips calendar periods, so the forecast uses {coarser.lower()} periods."
+                )
+                stepped["warnings"] = [note] + list(stepped.get("warnings") or [])
+                stepped["summary"] = note + " " + (stepped.get("summary") or "")
+                return stepped
+        return {
+            "error": (
+                f"The {freq.lower()} history skips calendar periods. "
+                "A forecast at that grain would treat separated observations as consecutive."
+            ),
+            "schema": schema,
+        }
     if len(series) < 8:
         return {"error": "Need at least 8 dated periods to forecast with a backtest.", "schema": schema}
 
@@ -899,8 +937,6 @@ def dated_forecast(
     warnings = []
     if grain_note:
         warnings.append(grain_note)
-    if sparse_note:
-        warnings.append(sparse_note)
     if coverage < 0.8:
         warnings.append(
             f"Backtest coverage is {coverage * 100:.0f}%. The uncertainty band is too weak to trust for a decision."
@@ -972,6 +1008,10 @@ def recommend_actions(
         return {"error": "No outcome column is available for a recommendation.", "schema": schema}
 
     hold_column = hold_column or roles.get("volume") or roles.get("rate")
+    if hold_column == outcome:
+        hold_column = None
+    if change_column and change_column in {outcome, hold_column}:
+        return {"error": "The changed driver must be different from the outcome and the held measure.", "schema": schema}
     blocked = {outcome, hold_column}
     if schema.get("domain") == "agriculture" and outcome and "yield" in str(outcome).lower():
         blocked.update(c for c in work.columns if str(c).lower() in {"production", "yield"})
@@ -1093,7 +1133,8 @@ def recommend_actions(
     if invalid_note:
         expected += " " + invalid_note
     falsify = (
-        f"This recommendation is falsified if {change_column} is moved inside that range "
+        f"This is an association in the uploaded history, not proof that moving {change_column} will cause the change. "
+        f"It is falsified if {change_column} is moved inside that range "
         f"and {outcome} does not move in the expected direction over the next closed period, "
         f"or if {hold_column or 'the held measure'} cannot be kept near its current level."
     )
@@ -1154,6 +1195,9 @@ def _jsonable(value):
 def _embed_table(df: pd.DataFrame | None) -> dict | None:
     if df is None or df.empty:
         return None
+    estimated = int(df.memory_usage(deep=True).sum())
+    if estimated > MAX_EMBED_BYTES:
+        return {"omitted": True, "reason": "Table is larger than the project embed limit. Re-upload the source file after opening the project.", "rows": int(len(df)), "columns": list(map(str, df.columns))}
     csv = df.to_csv(index=False).encode("utf-8")
     if len(csv) > MAX_EMBED_BYTES:
         return {"omitted": True, "reason": "Table is larger than the project embed limit. Re-upload the source file after opening the project.", "rows": int(len(df)), "columns": list(map(str, df.columns))}
@@ -1163,6 +1207,7 @@ def _embed_table(df: pd.DataFrame | None) -> dict | None:
         "encoding": "gzip+base64",
         "rows": int(len(df)),
         "columns": list(map(str, df.columns)),
+        "dtypes": {str(col): str(dtype) for col, dtype in df.dtypes.items()},
         "payload": base64.b64encode(packed).decode("ascii"),
     }
 
@@ -1170,8 +1215,23 @@ def _embed_table(df: pd.DataFrame | None) -> dict | None:
 def decode_embedded_table(blob: dict | None) -> pd.DataFrame | None:
     if not blob or blob.get("omitted") or not blob.get("payload"):
         return None
-    raw = gzip.decompress(base64.b64decode(blob["payload"]))
-    return pd.read_csv(io.BytesIO(raw))
+    packed = base64.b64decode(blob["payload"])
+    decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    raw = decoder.decompress(packed, MAX_EMBED_BYTES + 1)
+    if decoder.unconsumed_tail or len(raw) > MAX_EMBED_BYTES:
+        raise ValueError("The embedded table expands beyond the project size limit.")
+    raw += decoder.flush()
+    if len(raw) > MAX_EMBED_BYTES:
+        raise ValueError("The embedded table expands beyond the project size limit.")
+    frame = pd.read_csv(io.BytesIO(raw), dtype=str, keep_default_na=False)
+    for col, dtype in (blob.get("dtypes") or {}).items():
+        if col not in frame.columns:
+            continue
+        if dtype.startswith("datetime"):
+            frame[col] = pd.to_datetime(frame[col], errors="coerce")
+        elif dtype.startswith(("int", "float", "Int", "Float")):
+            frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    return frame
 
 
 def build_project(
@@ -1228,13 +1288,11 @@ def append_new_rows(existing: pd.DataFrame, incoming: pd.DataFrame, schema: dict
     schema = schema or infer_schema(existing)
     date = schema.get("date")
     combined = pd.concat([existing, incoming], ignore_index=True)
+    combined = combined.drop_duplicates(keep="last")
     if date and date in combined.columns:
-        combined = combined.drop_duplicates(subset=[date] + [c for c in combined.columns if c != date][:3], keep="last")
         dates = schema_dates(combined, schema)
         if dates is not None:
             combined = combined.assign(_sort=dates).sort_values("_sort").drop(columns="_sort")
-    else:
-        combined = combined.drop_duplicates(keep="last")
     return combined.reset_index(drop=True)
 
 
@@ -1326,6 +1384,14 @@ def load_pack(payload: dict | str | bytes) -> dict[str, Any]:
         payload = json.loads(payload)
     if not isinstance(payload, dict) or payload.get("kind") != PACK_KIND:
         raise ValueError("This file is not a frozen DANALYTICA review pack.")
+    if int(payload.get("version") or 0) > FORMAT_VERSION:
+        raise ValueError("This pack was saved by a newer version of DANALYTICA.")
+    stored = payload.get("hash")
+    check = dict(payload)
+    check.pop("hash", None)
+    expected = hashlib.sha256(json.dumps(_jsonable(check), sort_keys=True, default=str).encode("utf-8")).hexdigest()
+    if not stored or stored != expected:
+        raise ValueError("This frozen pack does not match its stored hash.")
     return payload
 
 
