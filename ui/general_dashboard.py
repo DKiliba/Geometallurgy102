@@ -937,6 +937,13 @@ def _overview(ds, config, kpis, alerts, start, end):
              if ds.time is not None else "Grouped by the selected categories")
     _chart_grid(ds, config, start, end)
 
+    try:
+        from ui.review_workspace import render_period_findings
+        _, _, _, chosen = reporting_scope(ds, config, start, end)
+        render_period_findings(ds.raw, config, frequency=ds.frequency, selected_period=chosen)
+    except Exception as exc:
+        st.error(f"Period findings could not be calculated: {exc}")
+
     _section("Threshold alerts", f"{label_scope} · {len(alerts):,} triggered" if config["alerts"] else "No rules defined")
     if not config["alerts"]:
         _empty("No alert rules defined", "Add upper or lower limits under Configure → Alert rules.")
@@ -1535,6 +1542,9 @@ def _export(ds, full, config, kpis, alerts, start, end):
                         extra[f"Group comparison — {_scope_label(ds, config)}"] = breakdown
                     extra["Statistics"] = statistics_table(ds, config)
                     extra["Alert rule results"] = alert_rule_summary(scope, config)
+                    finding = (st.session_state.get("review_workspace") or {}).get("finding")
+                    if finding:
+                        extra["Period finding"] = pd.DataFrame([{"Finding": finding}])
                     data = html_report(config["title"], metadata, kpis, charts, alerts,
                                        summary_table(ds, config, start, end), extra_tables=extra)
                     name, mime = f"danalytica-dashboard{suffix}.html", "text/html"
