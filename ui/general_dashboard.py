@@ -530,36 +530,81 @@ def _return_to_sections():
         st.rerun()
 
 
+def _clear_loaded_model():
+    """Drop model artifacts that belong to the previous dataset."""
+    st.session_state.best_model = None
+    st.session_state.best_model_type = None
+    st.session_state.ml_feature_names = []
+    st.session_state.ml_target_name = None
+    st.session_state.label_encoder = None
+
+
+def _upload_identity(uploaded) -> str:
+    file_id = getattr(uploaded, "file_id", None) or getattr(uploaded, "id", None)
+    size = getattr(uploaded, "size", None)
+    return f"{file_id}:{uploaded.name}:{size}"
+
+
+def _cached_upload_meta(uploaded):
+    """Reuse sheet names and content tokens while the selected file is unchanged."""
+    from modules.prep_recipe import excel_sheet_names
+
+    identity = _upload_identity(uploaded)
+    cached = st.session_state.get("gd_upload_meta")
+    if not isinstance(cached, dict) or cached.get("identity") != identity:
+        cached = {"identity": identity, "sheets": excel_sheet_names(uploaded), "tokens": {}}
+        st.session_state["gd_upload_meta"] = cached
+    return cached
+
+
+def _load_dashboard_upload(uploaded, sheet, token):
+    from modules.prep_recipe import read_uploaded_table
+
+    with st.spinner("Reading the uploaded file..."):
+        frame = read_uploaded_table(uploaded, sheet_name=sheet)
+    if frame.empty:
+        raise ValueError("The uploaded file contains no data rows.")
+    st.session_state.df = frame.copy()
+    st.session_state.processed_df = frame.copy()
+    st.session_state.aggregated_df = None
+    st.session_state.uploaded_filename = uploaded.name
+    st.session_state.uploaded_file_token = token
+    st.session_state.prep_recipe_steps = []
+    st.session_state.recipe_join_tables = {}
+    st.session_state.pop("data_profile", None)
+    st.session_state.pop(STATE, None)
+    _clear_loaded_model()
+    _bump()
+    st.rerun()
+
+
 def _upload_panel():
-    from modules.prep_recipe import content_token, excel_sheet_names, read_uploaded_table
+    from modules.prep_recipe import content_token
 
     uploaded = st.file_uploader(
         "Upload a CSV or Excel file", type=["csv", "xlsx", "xls"], key="gd_upload",
         help="The file becomes the active dataset for all DANALYTICA pages. Limit 200 MB.",
     )
     if uploaded is None:
+        st.session_state.pop("gd_upload_meta", None)
         return
     try:
-        sheets = excel_sheet_names(uploaded)
+        meta = _cached_upload_meta(uploaded)
+        sheets = meta["sheets"]
         sheet = st.selectbox("Excel sheet", sheets, key="gd_upload_sheet") if sheets else 0
-        token = content_token(uploaded, extra=sheet) if sheets else content_token(uploaded)
-        if st.session_state.get("uploaded_file_token") == token and st.session_state.get("df") is not None:
+        token_key = str(sheet)
+        if token_key not in meta["tokens"]:
+            meta["tokens"][token_key] = content_token(uploaded, extra=sheet) if sheets else content_token(uploaded)
+        token = meta["tokens"][token_key]
+        already_loaded = (
+            st.session_state.get("uploaded_file_token") == token
+            and st.session_state.get("df") is not None
+        )
+        if already_loaded:
+            if st.button("Reload this file", key="gd_reload_upload"):
+                _load_dashboard_upload(uploaded, sheet, token)
             return
-        with st.spinner("Reading the uploaded file..."):
-            frame = read_uploaded_table(uploaded, sheet_name=sheet)
-        if frame.empty:
-            raise ValueError("The uploaded file contains no data rows.")
-        st.session_state.df = frame.copy()
-        st.session_state.processed_df = frame.copy()
-        st.session_state.aggregated_df = None
-        st.session_state.uploaded_filename = uploaded.name
-        st.session_state.uploaded_file_token = token
-        st.session_state.prep_recipe_steps = []
-        st.session_state.recipe_join_tables = {}
-        st.session_state.pop("data_profile", None)
-        st.session_state.pop(STATE, None)
-        _bump()
-        st.rerun()
+        _load_dashboard_upload(uploaded, sheet, token)
     except Exception as exc:
         st.error(f"Could not load the file: {exc}")
 
