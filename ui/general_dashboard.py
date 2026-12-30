@@ -148,6 +148,35 @@ def _css():
 }
 .main .block-container:has(.gd-root) {max-width: 1560px !important; padding-top: 1.4rem !important;}
 .main:has(.gd-root) .da-app-header {display:none;}
+.stApp:has(.gd-root) header[data-testid="stHeader"] {
+ background:#081321 !important;
+}
+.stApp:has(.gd-root) [data-testid="collapsedControl"] {
+ background:#142840 !important;border:1px solid #8dccff !important;color:#e6edf5 !important;
+}
+.stApp:has(.gd-root) [data-testid="collapsedControl"] button,
+.stApp:has(.gd-root) [data-testid="collapsedControl"] svg,
+.stApp:has(.gd-root) [data-testid="collapsedControl"] svg path {
+ color:#e6edf5 !important;fill:#e6edf5 !important;
+}
+.stApp:has(.gd-root) [data-testid="collapsedControl"] svg path[fill="none"] {
+ fill:none !important;
+}
+.stApp:has(.gd-root) section[data-testid="stSidebar"],
+.stApp:has(.gd-root) section[data-testid="stSidebar"] button,
+.stApp:has(.gd-root) section[data-testid="stSidebar"] [data-testid="baseButton-header"] {
+ color:#000000 !important;
+}
+.stApp:has(.gd-root) section[data-testid="stSidebar"] [data-testid="baseButton-header"] svg,
+.stApp:has(.gd-root) section[data-testid="stSidebar"] button[kind="header"] svg,
+.stApp:has(.gd-root) section[data-testid="stSidebar"] [data-testid="baseButton-header"] svg path,
+.stApp:has(.gd-root) section[data-testid="stSidebar"] button[kind="header"] svg path {
+ color:#000000 !important;
+}
+.stApp:has(.gd-root) section[data-testid="stSidebar"] [data-testid="baseButton-header"] svg path[fill="none"],
+.stApp:has(.gd-root) section[data-testid="stSidebar"] button[kind="header"] svg path[fill="none"] {
+ fill:none !important;
+}
 .main:has(.gd-root) h1, .main:has(.gd-root) h2, .main:has(.gd-root) h3,
 .main:has(.gd-root) h4, .main:has(.gd-root) label, .main:has(.gd-root) p,
 .main:has(.gd-root) [data-testid="stMarkdownContainer"],
@@ -354,6 +383,7 @@ body:has(.gd-root) [data-baseweb="calendar"] [role="presentation"] [alt] {
 .main:has(.gd-root) [data-testid="stAlert"] [data-testid="stMarkdownContainer"] p {
  color:#f1f5f9 !important;-webkit-text-fill-color:#f1f5f9 !important;}
 @media(max-width:768px){
+ .main .block-container:has(.gd-root) {padding-top: 3.2rem !important;}
  .gd-header {padding:16px;flex-direction:column;gap:10px;}
  .gd-title {font-size:23px;}
  .gd-section {align-items:flex-start;flex-direction:column;gap:3px;}
@@ -418,39 +448,165 @@ def _table(df: pd.DataFrame, limit=100):
         st.caption(f"Showing {limit:,} of {len(df):,} rows. Export the dashboard data to download every row.")
 
 
+APP_SECTIONS = {
+    "Data": ["📤 Data Upload & Cleaning", "📋 Workflow Templates", "🔧 Feature Engineering"],
+    "Explore": ["📊 General Dashboard", "📊 Visualizations", "📈 Statistics", "🎯 Process Control"],
+    "Review": [
+        "🧭 Reconciliation", "📅 Dated Forecast", "✅ Recommendations",
+        "💾 Project and Pack", "👥 Shared Review",
+    ],
+    "Model": [
+        "🤖 Machine Learning", "📊 Insight Dashboard", "🤖 ML Workbench", "🔮 Predictions",
+        "🧠 Reverse Engineering", "📈 Forecasting", "📡 Model Monitoring",
+    ],
+    "Geometallurgy": ["🧬 Domaining & Clustering", "⚗️ Response Modeling", "📉 Grade-Tonnage Curves", "🗺️ Spatial ML", "⚖️ Mass Balance"],
+    "Spatial": ["📐 Geostatistics", "🗺️ Spatial Analysis"],
+    "Industrial": ["🧪 Design of Experiments", "📏 Gage R&R", "📊 Sample Size", "🧬 Mixed Model"],
+    "Report": ["📋 Generate Report"],
+}
+PAGE_LABELS = {
+    "📤 Data Upload & Cleaning": "Data upload",
+    "📋 Workflow Templates": "Workflows",
+    "🔧 Feature Engineering": "Feature engineering",
+    "📊 General Dashboard": "General dashboard",
+    "🧭 Reconciliation": "Reconciliation",
+    "📅 Dated Forecast": "Dated forecast",
+    "✅ Recommendations": "Recommendations",
+    "💾 Project and Pack": "Project and pack",
+    "👥 Shared Review": "Shared review",
+    "📊 Visualizations": "Charts",
+    "📈 Statistics": "Statistics",
+    "🎯 Process Control": "Process control",
+    "🤖 Machine Learning": "Machine learning",
+    "📊 Insight Dashboard": "Insight dashboard",
+    "🤖 ML Workbench": "Model workbench",
+    "🔮 Predictions": "Predictions",
+    "🧠 Reverse Engineering": "Scenario analysis",
+    "📈 Forecasting": "Forecasting",
+    "📡 Model Monitoring": "Model monitoring",
+    "🧬 Domaining & Clustering": "Domaining",
+    "⚗️ Response Modeling": "Response modeling",
+    "📉 Grade-Tonnage Curves": "Cutoff analysis",
+    "🗺️ Spatial ML": "Spatial machine learning",
+    "⚖️ Mass Balance": "Mass balance",
+    "📐 Geostatistics": "Geostatistics",
+    "🗺️ Spatial Analysis": "Spatial analysis",
+    "🧪 Design of Experiments": "Design of experiments",
+    "📏 Gage R&R": "Gage R&R",
+    "📊 Sample Size": "Sample size",
+    "🧬 Mixed Model": "Mixed model",
+    "📋 Generate Report": "Report",
+}
+
+
+def _goto_page(page_name: str):
+    st.session_state.current_page = page_name
+    for key in list(st.session_state.keys()):
+        if key == "nav_section" or str(key).startswith("nav_page_"):
+            del st.session_state[key]
+    st.session_state["gd_section_nav"] = False
+
+
+def _return_to_sections():
+    """Give the dashboard a control that leaves this page without the sidebar."""
+    if st.button("Back to other sections", key="gd_back_to_sections"):
+        st.session_state["gd_section_nav"] = not st.session_state.get("gd_section_nav", False)
+        st.rerun()
+    if not st.session_state.get("gd_section_nav"):
+        return
+    section_names = list(APP_SECTIONS)
+    current = st.session_state.get("current_page", "📊 General Dashboard")
+    current_section = next((name for name, pages in APP_SECTIONS.items() if current in pages), "Explore")
+    section = st.selectbox(
+        "Section", section_names, index=section_names.index(current_section), key="gd_nav_section",
+    )
+    pages = APP_SECTIONS[section]
+    labels = [PAGE_LABELS.get(item, item) for item in pages]
+    current_label = PAGE_LABELS.get(current, labels[0])
+    page_index = labels.index(current_label) if current_label in labels else 0
+    chosen = st.selectbox("Page", labels, index=page_index, key=f"gd_nav_page_{section}")
+    if st.button("Open selected page", type="primary", key="gd_nav_open"):
+        _goto_page(pages[labels.index(chosen)])
+        st.rerun()
+
+
+def _clear_loaded_model():
+    """Drop model artifacts that belong to the previous dataset."""
+    st.session_state.best_model = None
+    st.session_state.best_model_type = None
+    st.session_state.ml_feature_names = []
+    st.session_state.ml_target_name = None
+    st.session_state.label_encoder = None
+
+
+def _upload_identity(uploaded) -> str:
+    file_id = getattr(uploaded, "file_id", None) or getattr(uploaded, "id", None)
+    size = getattr(uploaded, "size", None)
+    return f"{file_id}:{uploaded.name}:{size}"
+
+
+def _cached_upload_meta(uploaded):
+    """Reuse sheet names and content tokens while the selected file is unchanged."""
+    from modules.prep_recipe import excel_sheet_names
+
+    identity = _upload_identity(uploaded)
+    cached = st.session_state.get("gd_upload_meta")
+    if not isinstance(cached, dict) or cached.get("identity") != identity:
+        cached = {"identity": identity, "sheets": excel_sheet_names(uploaded), "tokens": {}}
+        st.session_state["gd_upload_meta"] = cached
+    return cached
+
+
+def _load_dashboard_upload(uploaded, sheet, token):
+    from modules.prep_recipe import read_uploaded_table
+
+    with st.spinner("Reading the uploaded file..."):
+        frame = read_uploaded_table(uploaded, sheet_name=sheet)
+    if frame.empty:
+        raise ValueError("The uploaded file contains no data rows.")
+    st.session_state.df = frame.copy()
+    st.session_state.processed_df = frame.copy()
+    st.session_state.aggregated_df = None
+    st.session_state.uploaded_filename = uploaded.name
+    st.session_state.uploaded_file_token = token
+    st.session_state.prep_recipe_steps = []
+    st.session_state.recipe_join_tables = {}
+    st.session_state.pop("data_profile", None)
+    st.session_state.pop(STATE, None)
+    _clear_loaded_model()
+    _bump()
+    st.rerun()
+
+
 def _upload_panel():
-    from modules.prep_recipe import content_token, excel_sheet_names, read_uploaded_table
+    from modules.prep_recipe import content_token
 
     uploaded = st.file_uploader(
         "Upload a CSV or Excel file", type=["csv", "xlsx", "xls"], key="gd_upload",
-        help="The file becomes the active dataset for all DANALYTICA pages.",
+        help="The file becomes the active dataset for all DANALYTICA pages. Limit 200 MB.",
     )
     if uploaded is None:
+        st.session_state.pop("gd_upload_meta", None)
         return
-    loaded = False
     try:
-        sheets = excel_sheet_names(uploaded)
+        meta = _cached_upload_meta(uploaded)
+        sheets = meta["sheets"]
         sheet = st.selectbox("Excel sheet", sheets, key="gd_upload_sheet") if sheets else 0
-        if st.button("Load dataset", type="primary", key="gd_load_upload"):
-            frame = read_uploaded_table(uploaded, sheet_name=sheet)
-            if frame.empty:
-                raise ValueError("The uploaded file contains no data rows.")
-            token = content_token(uploaded, extra=sheet) if sheets else content_token(uploaded)
-            st.session_state.df = frame.copy()
-            st.session_state.processed_df = frame.copy()
-            st.session_state.aggregated_df = None
-            st.session_state.uploaded_filename = uploaded.name
-            st.session_state.uploaded_file_token = token
-            st.session_state.prep_recipe_steps = []
-            st.session_state.recipe_join_tables = {}
-            st.session_state.pop("data_profile", None)
-            st.session_state.pop(STATE, None)
-            _bump()
-            loaded = True
+        token_key = str(sheet)
+        if token_key not in meta["tokens"]:
+            meta["tokens"][token_key] = content_token(uploaded, extra=sheet) if sheets else content_token(uploaded)
+        token = meta["tokens"][token_key]
+        already_loaded = (
+            st.session_state.get("uploaded_file_token") == token
+            and st.session_state.get("df") is not None
+        )
+        if already_loaded:
+            if st.button("Reload this file", key="gd_reload_upload"):
+                _load_dashboard_upload(uploaded, sheet, token)
+            return
+        _load_dashboard_upload(uploaded, sheet, token)
     except Exception as exc:
         st.error(f"Could not load the file: {exc}")
-    if loaded:
-        st.rerun()
 
 
 def _source():
@@ -1596,6 +1752,7 @@ def _new_config(df, info):
 
 def render_general_dashboard():
     _css()
+    _return_to_sections()
     source = _source()
     if source is None or source.empty:
         _header("Data dashboard",
