@@ -214,6 +214,59 @@ footer {{visibility: hidden;}}
 header[data-testid="stHeader"] {{
     background: transparent !important;
     border-bottom: none !important;
+    z-index: 1000001 !important;
+}}
+
+/* Keep the sidebar close and reopen controls visible and tappable,
+   including on a phone in portrait. Streamlit 1.28 draws the reopen
+   chevron in the header after the sidebar is closed. The open sidebar
+   stays above the header so its close control is not covered. */
+section[data-testid="stSidebar"] {{
+    z-index: 1000002 !important;
+}}
+section[data-testid="stSidebar"] [data-testid="baseButton-header"],
+section[data-testid="stSidebar"] button[kind="header"] {{
+    color: #000000 !important;
+    min-width: 44px !important;
+    min-height: 44px !important;
+    pointer-events: auto !important;
+}}
+section[data-testid="stSidebar"] [data-testid="baseButton-header"] svg,
+section[data-testid="stSidebar"] button[kind="header"] svg,
+section[data-testid="stSidebar"] [data-testid="baseButton-header"] svg path,
+section[data-testid="stSidebar"] button[kind="header"] svg path {{
+    color: #000000 !important;
+}}
+[data-testid="collapsedControl"] {{
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    z-index: 1000003 !important;
+    min-width: 44px !important;
+    min-height: 44px !important;
+    width: 44px !important;
+    height: 44px !important;
+    margin: 2px 0 0 2px !important;
+    background: {c['sidebar']} !important;
+    border: 1px solid {c['sidebar_border']} !important;
+    border-radius: 8px !important;
+    color: #000000 !important;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18) !important;
+}}
+[data-testid="collapsedControl"] button,
+[data-testid="collapsedControl"] svg,
+[data-testid="collapsedControl"] svg path {{
+    color: #000000 !important;
+    pointer-events: auto !important;
+}}
+[data-testid="collapsedControl"] button {{
+    min-width: 44px !important;
+    min-height: 44px !important;
+    width: 44px !important;
+    height: 44px !important;
 }}
 
 /* Branded app header */
@@ -784,9 +837,15 @@ section[data-testid="stSidebar"] [data-baseweb="select"] [data-baseweb="tag"] sp
 
 /* Touch / mobile */
 @media (max-width: 768px) {{
-    .main .block-container {{ padding: 1rem 0.75rem !important; }}
+    .main .block-container {{ padding: 1rem 0.75rem !important; padding-top: 3.1rem !important; }}
     .da-app-title {{ font-size: 1.15rem !important; }}
     .stButton > button {{ width: 100% !important; }}
+    [data-testid="collapsedControl"] {{
+        min-width: 48px !important;
+        min-height: 48px !important;
+        width: 48px !important;
+        height: 48px !important;
+    }}
 }}
 </style>
 """

@@ -5,7 +5,7 @@ st.set_page_config(
     page_title="DANALYTICA - Advanced Analytics",
     page_icon="📊",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="auto",
     menu_items={
         'Get Help': None,
         'Report a bug': None,
@@ -297,7 +297,8 @@ def page_data_upload_cleaning():
             return
         if st.session_state.get("uploaded_file_token") != token:
             try:
-                df = read_uploaded_table(uploaded_file, sheet_name=sheet_name)
+                with st.spinner("Reading the uploaded file..."):
+                    df = read_uploaded_table(uploaded_file, sheet_name=sheet_name)
             except Exception as e:
                 st.error(f"Could not read the file: {e}")
                 return
